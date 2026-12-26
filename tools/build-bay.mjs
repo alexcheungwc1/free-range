@@ -34,7 +34,7 @@ function groups(pieces) { // pieces of the same name join when they come within 
 }
 
 // ---------- OpenStreetMap ----------
-const skip = /\b(driveway|parking|access road|crosswalk|sidewalk|entrance|exit|alley|maintenance|haul road|runway|taxiway|cart path|golf|raceway|motocross|ohv|service road|closed|abandoned|no name)\b|^nn\d+$|^(unnamed|unknown|unknown trail|trail|path|road|fire road|dirt road|private road|loop)$/i;
+const skip = /\b(driveway|parking|access road|crosswalk|sidewalk|entrance|exit|alley|maintenance|(?<!old )haul road|runway|taxiway|cart path|golf|raceway|motocross|ohv|service road|closed|abandoned|no name)\b|^nn\d+$|^(unnamed|unknown|unknown trail|trail|path|road|fire road|dirt road|private road|loop)$/i;
 const ways = tiles('t').filter(e => e.geometry && !skip.test(e.tags.name) && !/^(private|no|customers)$/.test(e.tags.foot || e.tags.access || '') && !/^(sidewalk|crossing)$/.test(e.tags.footway || '') && e.tags.indoor !== 'yes' && !/abandoned|no/.test(e.tags.trail_visibility || ''))
   .map(e => ({ id: e.id, name: e.tags.name, key: e.tags.name, tags: e.tags, line: LL(e.geometry), len: G.lineLen(LL(e.geometry)) }));
 const places = G.placesFrom(tiles('s').map(e => ({ ...e, geometry: undefined, members: undefined })));
@@ -72,20 +72,26 @@ const A = [
   ['nps', 'National Park Service', p => p.TRLSTATUS !== 'Temporarily Closed' && /Hik/i.test(p.TRLUSE) && p.TRLNAME, p => [/Bi(ke|cycle)/.test(p.TRLUSE) ? 'Bikes' : '', /Pack/i.test(p.TRLUSE) ? 'Horses' : '']],
   ['usgs', 'USGS', p => p.hikerpedestrian && p.hikerpedestrian !== 'N' && p.primarytrailmaintainer !== 'Private' && p.name, p => [/^Y/.test(p.bicycle) ? 'Bikes' : '', p.packsaddle === 'Y' ? 'Horses' : '', p.trailsurface === 'Paved' ? 'Paved' : '']],
   ['marin', 'County of Marin', p => p.TrailName, () => []],
+  // Open, official routes for walkers. The county also lists ordinary roads, informal paths and Stanford's closed Jasper Ridge.
+  ['sanmateo', 'San Mateo County', p => p.Trail_yesno === 'Yes' && (p.Hiking === 'Yes' || /regional|bay trail|shores trail/i.test(p.Trail_Name || p.NAME || '')) && (!p.Phase || p.Phase === 'Existing') && (/^(Open|Active)$/.test(p.Status || 'Open') || p.Status === 'Restricted' && p.TrailOwner === 'SFPUC') && !/non-system/i.test(p.RouteType || '') && p.Hiking !== 'No' && (p.Road_yesno !== 'Yes' || p.Hiking === 'Yes') && !/private|JRBP/i.test(p.TrailOwner + ' ' + p.MngAgency)
+    && !/easement|landfill|\bBFI\b|tree farm|unmarked|street|offshoot|^(to|south of|bridge$|connector (to|from))\b|between|samtrans|disc line|^BCL|\b(road|rd|ave|avenue|blvd|dr|drive|way|hwy|highway|lane|ln|ct)$/i.test((p.Trail_Name || p.NAME || '').trim()) && (p.Trail_Name || p.NAME), p => [/^Yes/.test(p.Dogs) ? 'Dogs allowed' : p.Dogs === 'No' ? 'No dogs' : '', p.Biking === 'Yes' ? 'Bikes' : '', p.Equestrian === 'Yes' ? 'Horses' : '', p.SurfaceType === 'Paved' ? 'Paved' : '', p.Accessibil === 'ADA' ? 'Wheelchair access' : '', p.Status === 'Restricted' ? 'Permit needed' : '']],
 ];
-const tidy = s => String(s).replace(/\s+/g, ' ').trim().replace(/\bTrl?\b\.?/g, 'Trail').replace(/\bRd\b\.?/g, 'Road').replace(/\bFr\b\.?/g, 'Fire Road').replace(/\bMtn\b\.?/g, 'Mountain').replace(/^([^a-z]{6,})$/, x => x.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()));
+const tidy = s => String(s).replace(/\s*\([A-Z]{2}\d+\)$/, '').replace(/RedWood/, 'Redwood').replace(/^SF Bay Trail\/(.*) trail$/, '$1 Bay Trail').replace(/^SF Bay\b/, 'San Francisco Bay').replace(/^Loma mar redwoods$/, 'Loma Mar Redwoods').replace(/^(.*) \(Fire Road\)$/, '$1 Fire Road').replace(/^Old Haul$/, 'Old Haul Road').replace(/\s+/g, ' ').trim().replace(/\bTrl?\b\.?/g, 'Trail').replace(/\bRd\b\.?/g, 'Road').replace(/\bFr\b\.?/g, 'Fire Road').replace(/\bMtn\b\.?/g, 'Mountain').replace(/^([^a-z]{6,})$/, x => x.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()));
 const counts = {};
 for (const [k, label, ok, tagsOf] of A) {
+  if (k === 'sanmateo') { have.clear(); out.forEach(t => mark(t.line, t.name)); } // compare with what made it in, not with every piece seen
   const before = out.length, pieces = read(`${gov}/${k}.json`).flatMap((f, i) => {
-    const p = f.properties, n = ok(p) && tidy(ok(p)); if (!n || n.length < 4 || skip.test(n) || /unknown|unnamed|social trail|^trail\b|no name|proposed|closed|decommission|abandon|restricted|staff only|residence|utility/i.test(n) || !f.geometry) return [];
+    const p = f.properties, n = ok(p) && tidy(ok(p)); if (!n || n.length < 4 || skip.test(n) || /unknown|unnamed|non-system|social trail|^trail\b|no name|proposed|closed|decommission|abandon|restricted|staff only|residence|utility/i.test(n) || !f.geometry) return [];
     return (f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates).filter(l => l.length > 1).map(l => ({ id: i, name: n, key: n, line: l.map(q => [q[0], q[1]]), len: G.lineLen(l), tags: {}, more: tagsOf(p) }));
   });
   for (const ws of groups(pieces)) {
     const s = G.stitch(ws.map(w => w.line)); if (!s) continue; const t = out.find(t => t.name === ws[0].name && G.nearLine(s.line[s.line.length >> 1], t.line).d < 60), total = ws.reduce((a, w) => a + w.len, 0);
     const extra = G.TAGS.filter(x => ws.reduce((a, w) => a + (w.more.includes(x) ? w.len : 0), 0) > total * (x === 'No dogs' ? .3 : .6));
-    if (t) { const m = new Set([...t.tags, ...extra]); if (m.has('No dogs')) m.delete('Dogs allowed'); t.tags = G.TAGS.filter(x => m.has(x)); continue; } // the agency knows its own dog and shade rules
-    if (dup(ws[0].name, s.line) || covered(s.line) > .6) continue;
-    const n = out.length; add(`${k}-${plain(ws[0].name).replace(/ /g, '-')}-${gk(s.line[0]).replace(/[^\d]/g, '').slice(-7)}`, ws[0].name, ws, label, extra); if (out.length > n) remember(out.at(-1));
+    if (t) { const m = new Set([...t.tags, ...extra]); if (m.has('No dogs')) m.delete('Dogs allowed'); t.tags = G.TAGS.filter(x => m.has(x)); } // the agency knows its own dog and shade rules
+    // San Mateo has long stretches of trails we only know in part. Add those stretches, not the whole trail again.
+    const gap = k === 'sanmateo' ? ws.filter(w => covered(w.line) < .4) : ws; if (!gap.length) continue;
+    if (k === 'sanmateo' ? gap.reduce((a, w) => a + w.len, 0) < (t ? 1200 : 400) : t || dup(ws[0].name, s.line) || covered(s.line) > .6) continue;
+    const n = out.length; add(`${k}-${plain(ws[0].name).replace(/ /g, '-')}-${gk(s.line[0]).replace(/[^\d]/g, '').slice(-7)}`, ws[0].name, gap, label, extra); if (out.length > n) remember(out.at(-1));
   }
   pieces.forEach(w => mark(w.line, w.name)); counts[label] = out.length - before;
 }

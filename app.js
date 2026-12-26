@@ -65,7 +65,7 @@ function explorePage() {
   <div class="picks"><select id="sort" aria-label="Sort by">${opt('near', 'Closest', sort) + opt('short', 'Shortest', sort) + opt('long', 'Longest', sort) + opt('flat', 'Least climb', sort)}</select>
   <select id="hard" aria-label="Difficulty">${opt('', 'Difficulty', hard) + ['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].map(x => opt(x, x, hard)).join('')}</select><select id="feat" aria-label="Feature">${opt('', 'Feature', feat) + G.TAGS.map(x => opt(x, x, feat)).join('')}</select></div>
   <div id="list">${list()}</div>
-  <p class="small foot">Trails and maps © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. More Bay Area trails from USGS, the National Park Service, Midpen and Marin County. Photos from Wikimedia Commons. Always check park alerts, permits and closures before you go.</p>`;
+  <p class="small foot">Trails and maps © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. More Bay Area trails from USGS, the National Park Service, Midpen, San Mateo County and Marin County. Photos from Wikimedia Commons. Always check park alerts, permits and closures before you go.</p>`;
 }
 // The shape of the actual trail, drawn small.
 function shape(line) {

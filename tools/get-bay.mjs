@@ -9,6 +9,7 @@ mkdirSync(osm, { recursive: true }); mkdirSync(gov, { recursive: true });
 const A = (n, org, name) => `https://services${n}.arcgis.com/${org}/arcgis/rest/services/${name}/FeatureServer/0`;
 const AGENCIES = {
   usgs: ['https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37', 'name IS NOT NULL'], midpen: [A(2, 'qmhndvC947rDNl6t', 'Trail_(public)')], nps: [A(2, 'FiaPA4ga0iQKduv3', 'National_Park_Service_Trails')],
+  sanmateo: ['https://services1.arcgis.com/4usxdjWKL0Lq9x6D/arcgis/rest/services/SanMateoCounty_Trails/FeatureServer/2'],
   marinparks: [A(6, 'T8eS7sop5hLmgRRH', 'MCOSD_Published_Roads_Trails_view')], marin: [A(6, 'T8eS7sop5hLmgRRH', 'Trails')],
 };
 for (const [k, [url, where = '1=1']] of Object.entries(AGENCIES)) {

@@ -43,5 +43,5 @@ OpenStreetMap comes first, and agency data adds only what it lacks. Tags appear 
 
 ## Credits
 
-Trails: © OpenStreetMap contributors, Open Database License (openstreetmap.org/copyright). More Bay Area trails: USGS National Digital Trails (including California State Parks), National Park Service, Midpeninsula Regional Open Space District, Marin County Parks and County of Marin, provided as is. Photos: Wikimedia Commons, credited in the app. Maps: OpenFreeMap, OpenMapTiles, USGS, OpenTopoMap (CC-BY-SA). Terrain: Mapzen terrain tiles, from USGS and other agencies. Forecasts: Open-Meteo. Map library: MapLibre GL JS (BSD-3-Clause).
+Trails: © OpenStreetMap contributors, Open Database License (openstreetmap.org/copyright). More Bay Area trails: USGS National Digital Trails (including California State Parks), National Park Service, Midpeninsula Regional Open Space District, San Mateo County, Marin County Parks and County of Marin, provided as is. Photos: Wikimedia Commons, credited in the app. Maps: OpenFreeMap, OpenMapTiles, USGS, OpenTopoMap (CC-BY-SA). Terrain: Mapzen terrain tiles, from USGS and other agencies. Forecasts: Open-Meteo. Map library: MapLibre GL JS (BSD-3-Clause).
 Difficulty uses the Shenandoah National Park formula, the square root of climb in feet × 2 × miles.
