@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Free Range</title>
+<meta name="theme-color" content="#f2f5f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111814" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Free Range">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="page"></main>
+<nav id="tabs"></nav>
+<section id="screen" hidden>
+  <div id="map"></div>
+  <header id="top"></header>
+  <aside id="tools"></aside>
+  <footer id="dock"></footer>
+</section>
+<div id="shade" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" tabindex="-1" hidden></div>
+<div id="pocket" hidden></div>
+<div id="toast" role="status"></div>
+<input id="file" type="file" hidden>
+<noscript>This app needs JavaScript.</noscript>
+<script src="vendor/maplibre-gl.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
