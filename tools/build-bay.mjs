@@ -43,7 +43,7 @@ console.log(ways.length, 'mapped pieces,', parks.length, 'parks,', places.length
 const out = [], why = {}, no = k => { why[k] = (why[k] || 0) + 1; };
 // A name can cover several branches. Take the longest walk, then look again at what it did not cover.
 function add(id, name, ws, src, extra = [], turn = 0) {
-  const s = G.stitch(ws.map(w => w.line)); if (!s) return no('empty'); const len = G.lineLen(s.line); if (len < (turn ? 800 : 400)) return no(turn ? 'short spur' : 'under a quarter mile');
+  const s = G.stitch(ws.map(w => w.line)); if (!s) return no('empty'); const len = G.lineLen(s.line); if (len < (turn && src !== 'MTC Bay Trail' ? 800 : 400)) return no(turn ? 'short spur' : 'under a quarter mile');
   const cum = G.cumulative(s.line), rest = ws.filter(w => G.resample(w.line, 40).filter(p => G.nearLine(p, s.line, cum).d > 30).length * 40 > Math.min(200, w.len / 2));
   one(turn ? `${id}-${turn + 1}` : id, name, turn || rest.length ? ws.filter(w => !rest.includes(w)) : ws, src, extra, s, len);
   if (rest.length && rest.length < ws.length && turn < 5) add(id, name, rest, src, extra, turn + 1);
@@ -66,6 +66,10 @@ const covered = line => { const ps = G.resample(line, 25); let n = 0; for (const
 ways.forEach(w => mark(w.line, w.name));
 const near = new Map(); const remember = t => { const k = plain(t.name); near.has(k) ? near.get(k).push(t) : near.set(k, [t]); }; out.forEach(remember);
 const dup = (name, line) => (near.get(plain(name)) || []).some(t => { const m = line[line.length >> 1]; return G.nearLine(m, t.line).d < 500; });
+const where = s => { // "Unincorporated Napa, Napa" and the like
+  const all = [...new Set(s.split(/,\s*/).map(x => x.replace(/^Unincorporated (.*)$/, '$1 County').trim()))], city = all.filter(x => !/ County$|^(Marin|Contra Costa)$/.test(x) && !(x === 'San Mateo' && all.includes('South San Francisco')));
+  return (city.length ? city : all.map(x => x.replace(/^(Marin|Contra Costa)$/, '$1 County'))).join(' and ');
+};
 const A = [
   ['midpen', 'Midpeninsula Regional Open Space District', p => p.TRLACCESS === 'Public' && p.NAME, p => [p.DOG === 'Yes' ? 'Dogs allowed' : p.DOG === 'No' ? 'No dogs' : '', p.SUNEXPOSRE === 'Full sun' ? 'No shade' : p.SUNEXPOSRE === 'Shaded' ? 'Forest' : '', p.BICYCLING === 'Yes' ? 'Bikes' : '', p.EQUESTRIAN === 'Yes' ? 'Horses' : '', /Asphalt|Concrete/.test(p.SURFTYPE) ? 'Paved' : '']],
   ['marinparks', 'Marin County Parks', p => p.Name, p => [/Voice|Leash/.test(p.Use_Type) ? 'Dogs allowed' : '', /Bikes/.test(p.Use_Type) ? 'Bikes' : '', /Horses/.test(p.Use_Type) ? 'Horses' : '']],
@@ -75,22 +79,29 @@ const A = [
   // Open, official routes for walkers. The county also lists ordinary roads, informal paths and Stanford's closed Jasper Ridge.
   ['sanmateo', 'San Mateo County', p => p.Trail_yesno === 'Yes' && (p.Hiking === 'Yes' || /regional|bay trail|shores trail/i.test(p.Trail_Name || p.NAME || '')) && (!p.Phase || p.Phase === 'Existing') && (/^(Open|Active)$/.test(p.Status || 'Open') || p.Status === 'Restricted' && p.TrailOwner === 'SFPUC') && !/non-system/i.test(p.RouteType || '') && p.Hiking !== 'No' && (p.Road_yesno !== 'Yes' || p.Hiking === 'Yes') && !/private|JRBP/i.test(p.TrailOwner + ' ' + p.MngAgency)
     && !/easement|landfill|\bBFI\b|tree farm|unmarked|street|offshoot|^(to|south of|bridge$|connector (to|from))\b|between|samtrans|disc line|^BCL|\b(road|rd|ave|avenue|blvd|dr|drive|way|hwy|highway|lane|ln|ct)$/i.test((p.Trail_Name || p.NAME || '').trim()) && (p.Trail_Name || p.NAME), p => [/^Yes/.test(p.Dogs) ? 'Dogs allowed' : p.Dogs === 'No' ? 'No dogs' : '', p.Biking === 'Yes' ? 'Bikes' : '', p.Equestrian === 'Yes' ? 'Horses' : '', p.SurfaceType === 'Paved' ? 'Paved' : '', p.Accessibil === 'ADA' ? 'Wheelchair access' : '', p.Status === 'Restricted' ? 'Permit needed' : '']],
+  // The official Bay Trail map. Built sections only: about a third of the planned loop does not exist yet.
+  ['baytrail', 'MTC Bay Trail', p => p.status === 'Existing' && `Bay Trail: ${where(p.city || p.county)}${/on street/.test(p.legend) ? ' (on street)' : ''}`, p => [p.surface === 'Paved' ? 'Paved' : '', p.class === '1' || p.class === 1 ? 'Bikes' : '']],
 ];
+// The stretches of a line that nothing in the app follows yet.
+function gaps(line) {
+  const ps = G.resample(line, 10), out = []; let run = [], miss = 0; const end = () => { run.splice(run.length - miss); if (G.lineLen(run) > 250) out.push(run); run = []; miss = 0; };
+  for (const p of ps) { const hit = covered([p, p]) > 0; if (hit && !run.length) continue; run.push(p); miss = hit ? miss + 1 : 0; if (miss > 12) end(); } end(); return out;
+}
 const tidy = s => String(s).replace(/\s*\([A-Z]{2}\d+\)$/, '').replace(/RedWood/, 'Redwood').replace(/^SF Bay Trail\/(.*) trail$/, '$1 Bay Trail').replace(/^SF Bay\b/, 'San Francisco Bay').replace(/^Loma mar redwoods$/, 'Loma Mar Redwoods').replace(/^(.*) \(Fire Road\)$/, '$1 Fire Road').replace(/^Old Haul$/, 'Old Haul Road').replace(/\s+/g, ' ').trim().replace(/\bTrl?\b\.?/g, 'Trail').replace(/\bRd\b\.?/g, 'Road').replace(/\bFr\b\.?/g, 'Fire Road').replace(/\bMtn\b\.?/g, 'Mountain').replace(/^([^a-z]{6,})$/, x => x.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()));
 const counts = {};
 for (const [k, label, ok, tagsOf] of A) {
-  if (k === 'sanmateo') { have.clear(); out.forEach(t => mark(t.line, t.name)); } // compare with what made it in, not with every piece seen
+  if (k === 'sanmateo' || k === 'baytrail') { have.clear(); out.forEach(t => mark(t.line, t.name)); } // compare with what made it in, not with every piece seen
   const before = out.length, pieces = read(`${gov}/${k}.json`).flatMap((f, i) => {
     const p = f.properties, n = ok(p) && tidy(ok(p)); if (!n || n.length < 4 || skip.test(n) || /unknown|unnamed|non-system|social trail|^trail\b|no name|proposed|closed|decommission|abandon|restricted|staff only|residence|utility/i.test(n) || !f.geometry) return [];
-    return (f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates).filter(l => l.length > 1).map(l => ({ id: i, name: n, key: n, line: l.map(q => [q[0], q[1]]), len: G.lineLen(l), tags: {}, more: tagsOf(p) }));
+    return (f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates).filter(l => l.length > 1).flatMap(l => k === 'baytrail' ? gaps(l) : [l]).map(l => ({ id: i, name: n, key: n, line: l.map(q => [q[0], q[1]]), len: G.lineLen(l), tags: {}, more: tagsOf(p) }));
   });
   for (const ws of groups(pieces)) {
     const s = G.stitch(ws.map(w => w.line)); if (!s) continue; const t = out.find(t => t.name === ws[0].name && G.nearLine(s.line[s.line.length >> 1], t.line).d < 60), total = ws.reduce((a, w) => a + w.len, 0);
     const extra = G.TAGS.filter(x => ws.reduce((a, w) => a + (w.more.includes(x) ? w.len : 0), 0) > total * (x === 'No dogs' ? .3 : .6));
     if (t) { const m = new Set([...t.tags, ...extra]); if (m.has('No dogs')) m.delete('Dogs allowed'); t.tags = G.TAGS.filter(x => m.has(x)); } // the agency knows its own dog and shade rules
     // San Mateo has long stretches of trails we only know in part. Add those stretches, not the whole trail again.
-    const gap = k === 'sanmateo' ? ws.filter(w => covered(w.line) < .4) : ws; if (!gap.length) continue;
-    if (k === 'sanmateo' ? gap.reduce((a, w) => a + w.len, 0) < (t ? 1200 : 400) : t || dup(ws[0].name, s.line) || covered(s.line) > .6) continue;
+    const gap = k === 'baytrail' ? ws : k === 'sanmateo' ? ws.filter(w => covered(w.line) < .4) : ws; if (!gap.length) continue;
+    if (k === 'baytrail' ? false : k === 'sanmateo' ? gap.reduce((a, w) => a + w.len, 0) < (t ? 1200 : 400) : t || dup(ws[0].name, s.line) || covered(s.line) > .6) continue;
     const n = out.length; add(`${k}-${plain(ws[0].name).replace(/ /g, '-')}-${gk(s.line[0]).replace(/[^\d]/g, '').slice(-7)}`, ws[0].name, gap, label, extra); if (out.length > n) remember(out.at(-1));
   }
   pieces.forEach(w => mark(w.line, w.name)); counts[label] = out.length - before;
