@@ -1,5 +1,6 @@
 import * as G from './core.js';
 import * as T from './tiles.js';
+import * as I from './info.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -13,8 +14,8 @@ const store = (mode, fn) => (idb ||= new Promise((ok, no) => { const r = indexed
   .then(d => new Promise((ok, no) => { const tx = d.transaction('kv', mode), q = fn(tx.objectStore('kv')); tx.oncomplete = () => ok(q?.result); tx.onerror = tx.onabort = () => no(tx.error); }));
 const get = k => store('readonly', s => s.get(k)), put = (k, v) => store('readwrite', s => s.put(v, k)), del = k => store('readwrite', s => s.delete(k));
 
-let builtin = [], custom = [], hikes = [], found = [], live = null;
-let tab = 'explore', query = '', group = 'All', sort = 'near', hard = '', places = null, busy = '';
+let builtin = [], bay = [], custom = [], hikes = [], found = [], live = null;
+let tab = 'explore', query = '', group = 'All', sort = 'near', hard = '', places = null, busy = '', feat = '', shown = 40, allTags = false;
 
 // ---------- units ----------
 const far = m => db.metric ? (m / 1000).toFixed(m < 1e5 ? 1 : 0) + ' km' : (m / 1609.344).toFixed(m < 16e4 ? 1 : 0) + ' mi';
@@ -25,15 +26,22 @@ const HOME = [-122.25, 37.88]; // where the map opens before it knows your locat
 const KIND = { out: 'Out and back', loop: 'Loop', one: 'One way' };
 
 // ---------- trails ----------
+// Bay Area trails arrive as compact rows. Their lines are only unpacked when one is shown.
+const fromBay = ([id, name, area, src, loop, len, up, enc, dz, tags, sights]) => ({ id, name, area, src: src || 'OpenStreetMap', group: 'Bay Area', kind: loop ? 'loop' : 'out', stats: { len, up, hard: G.grade(len, up), mins: G.hikeMins(len, up) }, at: G.decode(enc, 1)[0], enc, dz, tags: tags.map(i => G.TAGS[i]), sights });
 function ready(t) {
+  if (t.enc) {
+    let v = 0; t.prof = t.dz.map(d => v += d); const l = G.decode(t.enc), c = t.cum = G.cumulative(l), k = (t.prof.length - 1) / (c.at(-1) || 1);
+    t.line = l.map((p, i) => { const f = c[i] * k, a = Math.min(Math.floor(f), t.prof.length - 2); return [...p, rd(t.prof[a] + (t.prof[a + 1] - t.prof[a]) * (f - a))]; });
+    t.stats.high = Math.max(...t.prof); t.stats.low = Math.min(...t.prof); delete t.enc; delete t.dz;
+  }
   if (t.stats) return t;
   if (t.g) { t.line = G.unpack(t.g); let v = 0; t.prof = t.prof.map(d => v += d); delete t.g; }
-  t.cum = G.cumulative(t.line); t.stats = G.trailStats(t.line, t.prof, t.kind);
+  t.cum = G.cumulative(t.line); t.stats = G.trailStats(t.line, t.prof, t.kind); t.at = t.line[0];
   return t;
 }
-const bare = ({ id, name, area, kind, note, line, prof, group }) => ({ id, name, area, kind, note, line, prof, group });
-const allTrails = () => [...custom, ...builtin].map(ready);
-const trailBy = id => [...custom, ...builtin, ...found].find(t => t.id === id);
+const bare = ({ id, name, area, kind, note, line, prof, group, src, photos, sights, tags }) => ({ id, name, area, kind, note, line, prof, group, src, photos, sights, tags });
+const allTrails = () => [...[...custom, ...builtin].map(ready), ...bay.filter(t => !custom.some(c => c.id === t.id))];
+const trailBy = id => [...custom, ...builtin, ...bay, ...found].find(t => t.id === id);
 async function withHeights(t) { if (!t.prof) { const e = await G.addElevation(t.line, T.getHeights); t.line = e.line; t.prof = e.prof; } return ready(t); }
 
 // ---------- messages and sheets ----------
@@ -53,11 +61,11 @@ function explorePage() {
   const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
   return `<h1>Free Range</h1>${liveCard()}
   <div class="search"><input id="q" type="search" enterkeyhint="search" placeholder="Hike, park or town" aria-label="Search hikes" value="${esc(query)}"><button class="btn" data-a="nearme">Near me</button></div>
-  <div class="chips scroll">${['All', 'Saved', 'Bay Area', 'California', 'US', 'World', 'Mine'].map(g => `<button class="chip ${g === group ? 'on' : ''}" data-a="group" data-v="${g}">${g}</button>`).join('')}</div>
+  <div class="chips scroll">${['All', 'Popular', 'Saved', 'Bay Area', 'California', 'US', 'World', 'Mine'].map(g => `<button class="chip ${g === group ? 'on' : ''}" data-a="group" data-v="${g}">${g}</button>`).join('')}</div>
   <div class="picks"><select id="sort" aria-label="Sort by">${opt('near', 'Closest', sort) + opt('short', 'Shortest', sort) + opt('long', 'Longest', sort) + opt('flat', 'Least climb', sort)}</select>
-  <select id="hard" aria-label="Difficulty">${opt('', 'Any difficulty', hard) + ['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].map(x => opt(x, x, hard)).join('')}</select></div>
+  <select id="hard" aria-label="Difficulty">${opt('', 'Difficulty', hard) + ['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].map(x => opt(x, x, hard)).join('')}</select><select id="feat" aria-label="Feature">${opt('', 'Feature', feat) + G.TAGS.map(x => opt(x, x, feat)).join('')}</select></div>
   <div id="list">${list()}</div>
-  <p class="small foot">Trails and maps © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Always check park alerts, permits and closures before you go.</p>`;
+  <p class="small foot">Trails and maps © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. More Bay Area trails from USGS, the National Park Service, Midpen and Marin County. Photos from Wikimedia Commons. Always check park alerts, permits and closures before you go.</p>`;
 }
 // The shape of the actual trail, drawn small.
 function shape(line) {
@@ -66,18 +74,19 @@ function shape(line) {
   return `<svg class="shape" viewBox="0 0 52 52" aria-hidden="true"><polyline points="${P.filter((_, i) => i % st === 0 || i === P.length - 1).map(p => `${((p[0] - x0) * s + 26 - w * s / 2).toFixed(1)},${((p[1] - y0) * s + 26 - h * s / 2).toFixed(1)}`).join(' ')}"/></svg>`;
 }
 function row(t) {
-  const s = t.stats, away = db.loc && G.dist(db.loc, t.line[0]);
-  return `<button class="row" data-a="open" data-v="${esc(t.id)}">${shape(t.line)}<span class="g"><b>${esc(t.name)}${db.favs.includes(t.id) ? ' <i class="fav" aria-label="Saved">★</i>' : ''}</b><small>${esc(t.area || t.src || 'Added by you')}${away ? `, ${far(away)} away` : ''}</small>
+  ready(t); const s = t.stats, away = db.loc && G.dist(db.loc, t.at);
+  return `<button class="row" data-a="open" data-v="${esc(t.id)}">${t.photos?.length ? I.thumb(t.photos[0]) : shape(t.line)}<span class="g"><b>${esc(t.name)}${db.favs.includes(t.id) ? ' <i class="fav" aria-label="Saved">★</i>' : ''}</b><small>${esc(t.area || t.src || 'Added by you')}${away ? `, ${far(away)} away` : ''}</small>
   <small class="facts">${far(s.len)}, ${high(s.up)} climb, <span class="h h${['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].indexOf(s.hard)}">${s.hard}</span></small></span></button>`;
 }
 function list() {
   const q = query.trim().toLowerCase();
-  const ts = allTrails().filter(t => (t.name + ' ' + (t.area || '')).toLowerCase().includes(q) && (q || group === 'All' || (group === 'Saved' ? db.favs.includes(t.id) : group === 'Mine' ? custom.includes(t) : t.group === group)) && (!hard || t.stats.hard === hard));
-  if (sort === 'near') { if (db.loc) ts.sort((a, b) => G.dist(db.loc, a.line[0]) - G.dist(db.loc, b.line[0])); } else ts.sort((a, b) => ({ short: a.stats.len - b.stats.len, long: b.stats.len - a.stats.len, flat: a.stats.up - b.stats.up })[sort]);
-  const none = group === 'Saved' ? 'Tap the star on a hike to keep it here.' : group === 'Mine' ? 'Trails you find or import appear here.' : 'No built-in hike matches.';
+  const ts = allTrails().filter(t => (t.name + ' ' + (t.area || '')).toLowerCase().includes(q) && (q || group === 'All' || (group === 'Saved' ? db.favs.includes(t.id) : group === 'Mine' ? custom.includes(t) : group === 'Popular' ? builtin.includes(t) : t.group === group)) && (!hard || t.stats.hard === hard) && (!feat || t.tags?.includes(feat)));
+  if (sort === 'near') { if (db.loc) { const d = new Map(ts.map(t => [t, G.dist(db.loc, t.at)])); ts.sort((a, b) => d.get(a) - d.get(b)); } } else ts.sort((a, b) => ({ short: a.stats.len - b.stats.len, long: b.stats.len - a.stats.len, flat: a.stats.up - b.stats.up })[sort]);
+  const none = group === 'Saved' ? 'Tap the star on a hike to keep it here.' : group === 'Mine' ? 'Trails you find or import appear here.' : feat ? 'No trail here is tagged with that. Many trails have no tags yet.' : 'No built-in trail matches.';
   return `${!q && group === 'All' && db.loc ? '<button class="btn full" data-a="aroundme">Find more trails around you</button>' : ''}${q ? `<button class="btn full go" data-a="places" ${busy ? 'disabled' : ''}>${busy || `Find every trail near “${esc(query.trim())}”`}</button>` : ''}
   ${places ? `<div class="card gap">${places.map((p, i) => `<button class="row" data-a="around" data-v="${i}"><span class="g">${esc(p.display_name)}</span></button>`).join('') || '<div class="row dim">No place found with that name.</div>'}</div>` : ''}
-  <div class="card gap">${ts.map(row).join('') || `<div class="row dim">${none}</div>`}</div>
+  <p class="small" role="status">${ts.length.toLocaleString()} ${ts.length === 1 ? 'trail' : 'trails'}</p>
+  <div class="card gap">${ts.slice(0, shown).map(row).join('') || `<div class="row dim">${none}</div>`}</div>${ts.length > shown ? '<button class="btn full gap" data-a="moretrails">Show more</button>' : ''}
   ${group === 'Mine' ? '<button class="btn full gap" data-a="import">Import a GPX file</button>' : ''}`;
 }
 const relist = () => { if ($('#list')) $('#list').innerHTML = list(); };
@@ -136,13 +145,14 @@ function show(m) {
   startGPS(); chrome(); paint(); frame();
 }
 function hide() {
+  fly = null; if (three) flat(); plan = null;
   $('#screen').hidden = true; $('#page').inert = $('#tabs').inert = false; dot.scrub?.remove();
   if (!live && watch != null) { navigator.geolocation.clearWatch(watch); watch = null; }
   mode = ''; if (tab === 'map') tab = 'explore'; page();
 }
 function makeMap() {
   T.register(); T.setContourUnit(db.metric);
-  map = new maplibregl.Map({ container: 'map', style: T.style(db.metric), center: db.loc || HOME, zoom: 9, maxZoom: 18, pitchWithRotate: false, attributionControl: false });
+  map = new maplibregl.Map({ container: 'map', style: T.style(db.metric), center: db.loc || HOME, zoom: 9, maxZoom: 18, maxPitch: 70, pitchWithRotate: false, attributionControl: false });
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-left');
   map.touchPitch.disable();
   const mk = c => { const e = document.createElement('div'); e.className = c; return new maplibregl.Marker({ element: e }); };
@@ -150,8 +160,14 @@ function makeMap() {
   map.once('style.load', () => { mapOK = true; T.setBase(map, db.base, usHere()); paint(); frame(); });
   map.once('idle', () => { const a = document.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); });
   map.on('moveend', () => { T.drawContours(map); });
+  for (const n of ['mousedown', 'touchstart', 'wheel']) map.on(n, () => { if (fly) stopFly(); });
+  map.on('dblclick', () => clearTimeout(tapT));
   map.on('dragstart', () => { if (follow) { follow = false; chrome(); } });
   map.on('click', async e => {
+    if (mode === 'plan') { // wait a moment, so a double tap only zooms
+      clearTimeout(tapT); const p = [e.lngLat.lng, e.lngLat.lat]; if (map.getZoom() < 11.5) return toast('Zoom in closer first.');
+      return void (tapT = setTimeout(() => planTap(p), 320));
+    }
     if (mode !== 'browse') return;
     const f = map.queryRenderedFeatures([[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], { layers: ['head', 'headt', 'clus'] })[0];
     if (!f) return;
@@ -160,11 +176,39 @@ function makeMap() {
   });
   new ResizeObserver(() => { if (!$('#screen').hidden) map.resize(); }).observe($('#map'));
 }
+// ---------- 3D ----------
+let three = false, fly = null;
+function set3D(on) {
+  three = on; if (!mapOK) return;
+  map.setTerrain(on ? { source: 'ground', exaggeration: 1.3 } : null); map.touchPitch[on ? 'enable' : 'disable']();
+  on ? map.easeTo({ pitch: 60, duration: 900 }) : map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
+}
+// Glide along the trail, looking ahead. Any touch stops it.
+function startFly() {
+  if (!mapOK || !cur) return; set3D(true); map.stop(); map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+  const t = cur, L = t.cum.at(-1), secs = Math.max(22, Math.min(75, L / 220)), look = Math.max(250, Math.min(1500, L / 14)), c = t.line.map(p => [p[0], p[1]]), at = m => G.along(c, Math.max(0, Math.min(L, m)), t.cum);
+  // Averaging nearby points keeps switchbacks from throwing the camera around.
+  const soft = m => { let x = 0, y = 0; for (let i = -4; i <= 4; i++) { const p = at(m + i * look / 6); x += p[0]; y += p[1]; } return [x / 9, y / 9]; };
+  const face = m => { const a = soft(Math.min(m, L - look * .5)), b = soft(Math.min(L, m + look)), k = Math.cos(a[1] * Math.PI / 180); return Math.atan2((b[0] - a[0]) * k, b[1] - a[1]) * 180 / Math.PI; };
+  const zoom = Math.max(12.8, Math.min(15, 17.2 - Math.log2(look / 60))); let brg = face(0), m = 0, last = 0, drawn = 0;
+  const job = fly = { stop: false }; dock();
+  const step = now => {
+    if (fly !== job || job.stop || mode !== 'trail') return;
+    const dt = Math.min(.5, (now - (last || now)) / 1000); last = now; m += L / secs * dt;
+    brg += (((face(m) - brg) % 360 + 540) % 360 - 180) * Math.min(1, dt * 1.1);
+    map.jumpTo({ center: soft(m), zoom, bearing: brg, pitch: 68 }); dot.scrub.setLngLat(at(m)).addTo(map);
+    if (now - drawn > 150) { drawn = now; if ($('#flown')) $('#flown').textContent = `${far(m)} of ${far(L)}, ${high(t.prof[rd(Math.min(1, m / L) * (t.prof.length - 1))])}`; }
+    if (m >= L) return setTimeout(stopFly, 1200); requestAnimationFrame(step);
+  };
+  map.once('idle', () => requestAnimationFrame(step)); setTimeout(() => { if (!last) requestAnimationFrame(step); }, 5000);
+}
+function stopFly() { if (!fly) return; fly = null; dot.scrub.remove(); if (mode === 'trail') { flat(); chrome(); frame(); } }
+function flat() { three = false; if (!map) return; map.stop(); if (mapOK) map.setTerrain(null); map.touchPitch.disable(); map.jumpTo({ pitch: 0, bearing: 0 }); }
 const usHere = () => T.inUS(cur ? cur.line[0] : past ? past.pts[0] : map ? map.getCenter().toArray() : [0, 0]);
 function paint() {
   if (!mapOK) return;
-  map.getSource('trail').setData(fc(cur && mode !== 'browse' ? [ls(cur.line)] : []));
-  map.getSource('heads').setData(fc(mode === 'browse' ? allTrails().map(t => ({ type: 'Feature', properties: { id: t.id, name: t.name }, geometry: { type: 'Point', coordinates: t.line[0].slice(0, 2) } })) : []));
+  map.getSource('trail').setData(fc(mode === 'plan' && plan?.legs.length ? [ls(planLine())] : cur && mode !== 'browse' ? [ls(cur.line)] : []));
+  map.getSource('heads').setData(fc(mode === 'browse' ? allTrails().map(t => ({ type: 'Feature', properties: { id: t.id, name: t.name }, geometry: { type: 'Point', coordinates: t.at.slice(0, 2) } })) : []));
   if (cur && mode !== 'browse') dot.start.setLngLat(cur.line[0].slice(0, 2)).addTo(map); else dot.start.remove();
   paintTrack();
 }
@@ -178,6 +222,7 @@ function paintTrack() {
 const pad = () => ({ top: 74, bottom: (mode === 'trail' ? innerHeight * .54 : Math.min($('#dock').offsetHeight, innerHeight * .54)) + 26, left: 34, right: 84 });
 function frame() {
   if (!map) return; map.stop();
+  if (mode === 'plan') return;
   if (mode === 'browse') { map.jumpTo({ center: db.loc || HOME, zoom: 9, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); return; }
   if (mode === 'hike' && follow && me) return centre();
   const line = mode === 'past' ? past.pts : cur?.line; if (!line?.length) return centre();
@@ -186,17 +231,17 @@ function frame() {
 function centre() { const c = me?.p || db.loc; if (c) map.easeTo({ center: c, zoom: Math.max(map.getZoom(), 14.5), padding: { top: 60, bottom: mode === 'browse' ? 0 : $('#dock').offsetHeight, left: 0, right: 0 } }); }
 
 function chrome() {
-  const title = mode === 'browse' ? 'Trailheads' : mode === 'past' ? past.name : cur ? cur.name : live?.name || 'Hike';
+  const title = mode === 'plan' ? 'Build a route' : mode === 'browse' ? 'Trailheads' : mode === 'past' ? past.name : cur ? cur.name : live?.name || 'Hike';
   $('#top').innerHTML = `<button class="pane sq" data-a="back" aria-label="Back">‹</button><div class="pane ttl"><b>${esc(title)}</b></div>${mode === 'trail' ? `<button class="pane sq star ${db.favs.includes(cur.id) ? 'on' : ''}" data-a="fav" aria-label="Save this hike" aria-pressed="${db.favs.includes(cur.id)}">${db.favs.includes(cur.id) ? '★' : '☆'}</button>` : ''}`;
-  $('#tools').innerHTML = `<button class="pane" data-a="layers">Layers</button><button class="pane ${follow ? 'on' : ''}" data-a="me">Find me</button>${mode === 'hike' ? '<button class="pane" data-a="whole">Whole trail</button><button class="pane" data-a="pocket">Pocket</button><button class="pane" data-a="share">Share spot</button>' : ''}`;
+  $('#tools').innerHTML = `<button class="pane" data-a="layers">Layers</button><button class="pane ${follow ? 'on' : ''}" data-a="me">Find me</button><button class="pane ${three ? 'on' : ''}" data-a="three" aria-pressed="${three}">3D</button>${mode === 'hike' ? '<button class="pane" data-a="whole">Whole trail</button><button class="pane" data-a="pocket">Pocket</button><button class="pane" data-a="share">Share spot</button>' : ''}`;
   dock();
 }
 // Elevation profile. Drag across it to see any point on the map.
 function profile(prof, len, at = null) {
-  const lo = Math.min(...prof), hi = Math.max(...prof, lo + 30), W = 340, H = 74, x = i => i / (prof.length - 1) * W, y = v => 4 + (1 - (v - lo) / (hi - lo)) * (H - 6);
+  const lo = Math.min(...prof), top = Math.max(...prof), hi = Math.max(top, lo + 30), W = 340, H = 74, x = i => i / (prof.length - 1) * W, y = v => 4 + (1 - (v - lo) / (hi - lo)) * (H - 6);
   const st = Math.max(1, Math.floor(prof.length / 340)), d = prof.map((v, i) => i % st === 0 || i === prof.length - 1 ? `${x(i).toFixed(1)},${y(v).toFixed(1)}` : '').filter(Boolean).join(' L');
-  return `<figure class="prof"><div class="read"><span>${high(lo)} low</span><b id="read">Drag to explore</b><span>${high(hi)} high</span></div>
-  <svg id="prof" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Elevation from ${high(lo)} to ${high(hi)} over ${far(len)}"><path class="ar" d="M0,${H} L${d} L${W},${H}Z"/><path class="li" d="M${d}"/>${at == null ? '' : `<line class="at" x1="${at * W}" x2="${at * W}" y1="0" y2="${H}"/>`}<line id="cur" x1="-9" x2="-9" y1="0" y2="${H}"/></svg>
+  return `<figure class="prof"><div class="read"><span>${high(lo)} low</span><b id="read">Drag to explore</b><span>${high(top)} high</span></div>
+  <svg id="prof" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Elevation from ${high(lo)} to ${high(top)} over ${far(len)}"><path class="ar" d="M0,${H} L${d} L${W},${H}Z"/><path class="li" d="M${d}"/>${at == null ? '' : `<line class="at" x1="${at * W}" x2="${at * W}" y1="0" y2="${H}"/>`}<line id="cur" x1="-9" x2="-9" y1="0" y2="${H}"/></svg>
   <div class="read"><span>0</span><span>${far(len)}</span></div></figure>`;
 }
 function scrub(e) {
@@ -207,15 +252,44 @@ function scrub(e) {
   const p = G.along(line.map(q => [q[0], q[1]]), m, cum); dot.scrub.setLngLat(p).addTo(map);
 }
 const stat = (v, l) => `<div><b>${v}</b><small>${l}</small></div>`;
+// ---------- route builder ----------
+// Each tap adds a leg that follows mapped trails, worked out by the free BRouter service.
+let plan = null, tapT;
+const planLine = () => plan.legs.flatMap((l, i) => i ? l.slice(1) : l);
+async function leg(a, b) {
+  const j = await getJSON(`https://brouter.de/brouter?lonlats=${a[0].toFixed(5)},${a[1].toFixed(5)}|${b[0].toFixed(5)},${b[1].toFixed(5)}&profile=hiking-mountain&alternativeidx=0&format=geojson`, { signal: AbortSignal.timeout(20000) });
+  const l = j.features[0].geometry.coordinates.map(p => [p[0], p[1]]); if (l.length < 2) throw new Error('empty'); return l;
+}
+async function planTap(p) {
+  if (!plan || plan.busy) return; const from = plan.legs.length ? plan.legs.at(-1).at(-1) : plan.first;
+  if (!from) { plan.first = p; return planShow(); }
+  if (G.dist(from, p) > 40000) return toast('That is too far for one leg. Tap somewhere closer.');
+  const mine = plan; plan.busy = true; planDock();
+  try { const l = await leg(from, p); if (plan === mine) { if (plan.legs.length) l[0] = from; plan.legs.push(l); } }
+  catch { if (plan === mine) toast(navigator.onLine === false ? 'Building a route needs signal.' : 'No trail found to that spot. Tap closer to a path.', 4500); }
+  if (plan === mine) { plan.busy = false; planShow(); }
+}
+function planShow() {
+  const l = planLine(); map.getSource('trail').setData(fc(l.length > 1 ? [ls(l)] : [])); const s = l[0] || plan.first; s ? dot.start.setLngLat(s).addTo(map) : dot.start.remove(); planDock();
+}
+function planDock() {
+  const n = plan.legs.length, l = planLine(), len = n ? G.lineLen(l) : 0, shut = n && G.dist(l[0], l.at(-1)) < 60;
+  $('#dock').innerHTML = `${n ? `<div class="stats big">${stat(far(len), shut ? 'loop' : 'one way')}${stat(n, n === 1 ? 'leg' : 'legs')}</div>` : `<b>${plan.first ? 'Now tap where to go next' : 'Tap the map to set the start'}</b><p class="small">Your route follows real trails between taps. Zoom in to see the paths.</p>`}
+  <p class="small" role="status">${plan.busy ? 'Finding the trail…' : n ? 'Tap again to keep going.' : ''}</p><div class="btns"><button class="btn" data-a="undo" ${plan.busy || !plan.first ? 'disabled' : ''}>Undo</button><button class="btn" data-a="loopback" ${plan.busy || !n || shut ? 'disabled' : ''}>Back to start</button><button class="btn go" data-a="keepplan" ${plan.busy || !n ? 'disabled' : ''}>Save</button></div><p class="small">Routing by <a href="https://brouter.de">BRouter</a>.</p>`;
+}
 function dock() {
   const d = $('#dock');
-  if (mode === 'browse') d.innerHTML = `<div class="btns"><button class="btn" data-a="here">Find trails here</button><button class="btn go" data-a="free">${live ? 'Resume hike' : 'Record a hike'}</button></div>`;
+  if (mode === 'browse') d.innerHTML = `<div class="btns"><button class="btn" data-a="here">Find trails</button><button class="btn" data-a="plan">Build route</button><button class="btn go" data-a="free">${live ? 'Resume' : 'Record'}</button></div>`;
+  if (mode === 'trail' && fly) return void (d.innerHTML = '<div class="line" style="font-size:16px"><b id="flown">Loading the terrain…</b></div><div class="btns"><button class="btn" data-a="nofly">Stop flyover</button></div>');
+  if (mode === 'plan') return planDock();
   if (mode === 'trail') {
     const t = cur, s = t.stats, saved = db.offline[t.id];
     d.innerHTML = `<div class="stats">${stat(far(s.len), KIND[t.kind].toLowerCase())}${stat(high(s.up), 'climb')}${stat(mins(s.mins), 'moving time')}${stat(s.hard, 'difficulty')}</div>
     <div class="btns"><button class="btn go" data-a="begin">${live ? 'Hike in progress' : 'Start hike'}</button><button class="btn" data-a="offline">${saved ? 'Saved offline ✓' : 'Save offline'}</button><button class="btn sq" data-a="more" aria-label="More options">⋯</button></div>
-    ${profile(t.prof, t.cum.at(-1))}${t.note ? `<p>${esc(t.note)}</p>` : ''}<div id="wx">${wx[t.id] || ''}</div>`;
+    <div class="btns"><button class="btn" data-a="fly">3D flyover</button></div><div id="photos">${I.strip(t)}</div>${I.chips(t.tags, allTags)}${t.note ? `<p>${esc(t.note)}</p>` : ''}
+    ${profile(t.prof, t.cum.at(-1))}${I.sights(t, far)}<div id="wx">${wx[t.id] || ''}</div>`;
     if (!wx[t.id]) weather(t);
+    if (!t.photos) nearPhotos(t);
   }
   if (mode === 'past') {
     const h = past;
@@ -225,18 +299,28 @@ function dock() {
   if (mode === 'hike') hikeDock();
 }
 async function weather(t) {
-  const p = t.line[0], top = t.stats.high;
+  const p = t.line[0], top = t.stats.high, at = `latitude=${p[1].toFixed(2)}&longitude=${p[0].toFixed(2)}&timezone=auto`;
   try {
-    const { daily: w } = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${p[1].toFixed(2)}&longitude=${p[0].toFixed(2)}&elevation=${rd(top)}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_gusts_10m_max,sunset&forecast_days=4&timezone=auto${db.metric ? '' : '&temperature_unit=fahrenheit&wind_speed_unit=mph'}`);
-    wx[t.id] = `<h2>Forecast at the high point, ${high(top)}</h2><div class="wx">${w.time.map((d, i) => `<div><b>${i ? new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short' }) : 'Today'}</b><span>${rd(w.temperature_2m_max[i])}° / ${rd(w.temperature_2m_min[i])}°</span><small>${w.precipitation_probability_max[i] ?? 0}% wet</small><small>${rd(w.wind_gusts_10m_max[i])} ${db.metric ? 'km/h' : 'mph'} gusts</small><small>Sunset ${clock(w.sunset[i])}</small></div>`).join('')}</div><p class="small">Weather: <a href="https://open-meteo.com/">Open-Meteo</a></p>`;
+    const [j, air] = await Promise.all([
+      getJSON(`https://api.open-meteo.com/v1/forecast?${at}&elevation=${rd(top)}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_gusts_10m_max,sunrise,sunset,uv_index_max,precipitation_sum&hourly=apparent_temperature,precipitation_probability,wind_gusts_10m,uv_index,snow_depth&past_days=3&forecast_days=4${db.metric ? '' : '&temperature_unit=fahrenheit&wind_speed_unit=mph'}`),
+      getJSON(`https://air-quality-api.open-meteo.com/v1/air-quality?${at}&current=us_aqi`).catch(() => null),
+    ]);
+    const w = j.daily, now = I.conditions(j, air, { metric: db.metric, high, clock });
+    wx[t.id] = `${now}<h2>Forecast at the high point, ${high(top)}</h2><div class="wx">${w.time.slice(3).map((d, n) => { const i = n + 3; return `<div><b>${n ? new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short' }) : 'Today'}</b><span>${rd(w.temperature_2m_max[i])}° / ${rd(w.temperature_2m_min[i])}°</span><small>${w.precipitation_probability_max[i] ?? 0}% wet</small><small>${rd(w.wind_gusts_10m_max[i])} ${db.metric ? 'km/h' : 'mph'} gusts</small><small>Sunset ${clock(w.sunset[i])}</small></div>`; }).join('')}</div><p class="small">Weather and air: <a href="https://open-meteo.com/">Open-Meteo</a>. These are model estimates, not trail reports.</p>`;
     setTimeout(() => delete wx[t.id], 18e5);
-    if (cur === t && $('#wx')) $('#wx').innerHTML = wx[t.id];
-  } catch { if (cur === t && $('#wx')) $('#wx').innerHTML = '<p class="small">Forecast needs signal.</p>'; }
+    if (cur?.id === t.id && $('#wx')) $('#wx').innerHTML = wx[t.id];
+  } catch { if (cur?.id === t.id && $('#wx')) $('#wx').innerHTML = '<p class="small">Conditions and forecast need signal.</p>'; }
+}
+// Trails without chosen photos get ones taken close by. Only the trail's position is sent, never yours.
+async function nearPhotos(t) {
+  const k = 'near-photos:' + t.id; let ps = await get(k).catch(() => null);
+  if (!ps) try { ps = await I.findPhotos(t); put(k, ps).catch(() => {}); } catch { return; }
+  t.photos = ps; t.nearby = true; if (cur?.id === t.id && mode === 'trail' && $('#photos')) $('#photos').innerHTML = I.strip(t);
 }
 async function openTrail(id) {
   const t = trailBy(id); if (!t) return;
-  close();
-  if (!t.prof) { toast('Measuring the climb…', 20000); try { await withHeights(t); toast('Ready', 600); } catch { return toast('Could not load the terrain. Check your signal and try again.'); } }
+  close(); allTags = false;
+  if (!t.prof && !t.enc) { toast('Measuring the climb…', 20000); try { await withHeights(t); toast('Ready', 600); } catch { return toast('Could not load the terrain. Check your signal and try again.'); } }
   cur = { ...ready(t) }; past = null; follow = false; show('trail'); if (mapOK) T.setBase(map, db.base, usHere());
 }
 
@@ -354,9 +438,21 @@ async function readFile(f) {
 
 // ---------- taps ----------
 const ACT = {
-  close, back() { mode === 'trail' && tab === 'map' ? (cur = null, show('browse')) : hide(); },
+  three() { set3D(!three); chrome(); }, fly: startFly, nofly: stopFly,
+  plan() { plan = { first: null, legs: [], busy: false }; cur = past = null; mode = 'plan'; paint(); chrome(); if (map.getZoom() < 12) toast('Zoom in to where you want to hike.'); },
+  undo() { plan.legs.length ? plan.legs.pop() : plan.first = null; planShow(); }, loopback() { planTap(planLine()[0]); },
+  keepplan() { sheet(`<h3>Save this route</h3><label class="lab">Name<input id="nm" maxlength="80" value="My route ${custom.filter(t => t.area === 'Your route').length + 1}"></label><div class="btns"><button class="btn" data-a="close">Keep editing</button><button class="btn go" data-a="saveplan">Save</button></div>`); },
+  async saveplan() {
+    const all = planLine(), back = G.turnsBack(all), line = G.simplify(back || all, 3), t = { id: 'r' + Date.now(), name: $('#nm').value.trim() || 'My route', area: 'Your route', kind: back ? 'out' : G.dist(line[0], line.at(-1)) < 60 ? 'loop' : 'one', line }; toast('Measuring the climb…', 20000);
+    try { await withHeights(t); } catch { return toast('Saving needs signal to measure the climb. Try again.'); }
+    custom.unshift(t); try { await put('trails', custom.map(bare)); } catch { custom.shift(); return toast('This phone is out of storage.'); } plan = null; close(); toast('Route saved in Mine'); openTrail(t.id);
+  },
+  close, back() { if (mode === 'plan') { plan = null; dot.start.remove(); return show('browse'); } if (fly) return stopFly(); mode === 'trail' && tab === 'map' ? (cur = null, show('browse')) : hide(); },
   tab(v) { if (v === 'map') { tab = 'map'; cur = past = null; show('browse'); if (mapOK) T.setBase(map, db.base, usHere()); } else { tab = v; page(); scrollTo(0, 0); } },
-  group(v) { group = v; query = ''; places = null; page(); }, open: openTrail, past: openPast, resume,
+  moretrails() { shown += 60; relist(); }, moretags() { allTags = true; const y = $('#dock').scrollTop; dock(); $('#dock').scrollTop = y; },
+  photo(i) { sheet(I.full(cur, +i)); },
+  sight(i) { const s = cur.sights[i]; map.easeTo({ center: [s[3], s[4]], zoom: Math.max(map.getZoom(), 14), padding: pad() }); dot.scrub.setLngLat([s[3], s[4]]).addTo(map); },
+  group(v) { group = v; shown = 40; query = ''; places = null; page(); }, open: openTrail, past: openPast, resume,
   nearme() { toast('Finding you…', 8000); navigator.geolocation?.getCurrentPosition(p => { onFix(p); db.loc = me.p; save(); sort = 'near'; group = 'All'; query = ''; page(); toast('Sorted by distance from you', 2000); }, e => toast(e.code === 1 ? 'Location is off. Allow it for this site in Settings.' : 'No GPS signal yet. Try again outside.', 5000), { enableHighAccuracy: true, timeout: 15000 }); },
   aroundme() { around(db.loc, 'you'); }, places: findPlaces, around(i) { const p = places[i]; around([+p.lon, +p.lat], p.display_name.split(',')[0]); },
   here() { if (map.getZoom() < 9) return toast('Zoom in closer first.'); around(map.getCenter().toArray(), 'here'); },
@@ -366,15 +462,15 @@ const ACT = {
   layers() { const us = usHere(); sheet(`<h3>Map layers</h3><div class="chips">${Object.entries(T.LAYERS).filter(([k]) => k !== 'sat' || us).map(([k, v]) => `<button class="chip ${k === db.base ? 'on' : ''}" data-a="base" data-v="${k}">${v}</button>`).join('')}</div><p>Trail map works everywhere and saves offline. ${us ? 'Topo is the official USGS map and also saves offline. Satellite needs signal unless you have already viewed the area.' : 'Topo is OpenTopoMap here and needs signal. Satellite covers the US only.'}</p>`); },
   base(v) { db.base = v; save(); T.setBase(map, v, usHere()); close(); },
   more() { sheet(`<h3>${esc(cur.name)}</h3><div class="card gap"><a class="row" href="https://maps.apple.com/?daddr=${cur.line[0][1]},${cur.line[0][0]}" target="_blank" rel="noopener">Directions to the start</a><button class="row" data-a="gpx">Export GPX</button><button class="row" data-a="flip">Start from the other end</button>${custom.some(t => t.id === cur.id) ? `<button class="row" data-a="kind">${cur.kind === 'one' ? 'Count it as out and back' : 'Count it as one way'}</button><button class="row bad" data-a="deltrail">Remove from My trails</button>` : found.some(t => t.id === cur.id) ? '<button class="row" data-a="keep">Keep in My trails</button>' : ''}${db.offline[cur.id] ? '<button class="row bad" data-a="dropoff">Delete offline maps</button>' : ''}</div>`); },
-  flip() { cur = { ...bare(cur), line: [...cur.line].reverse(), prof: [...cur.prof].reverse() }; ready(cur); close(); chrome(); paint(); },
-  async kind() { const t = custom.find(t => t.id === cur.id); t.kind = t.kind === 'one' ? 'out' : 'one'; delete t.stats; await put('trails', custom.map(bare)); openTrail(t.id); },
+  flip() { const L = cur.cum.at(-1); cur = { ...bare(cur), nearby: cur.nearby, line: [...cur.line].reverse(), prof: [...cur.prof].reverse(), sights: cur.sights?.map(s => [s[0], s[1], L - s[2], s[3], s[4]]).reverse() }; ready(cur); close(); chrome(); paint(); },
+  async kind() { const t = custom.find(t => t.id === cur.id); t.kind = t.kind === 'one' ? 'out' : 'one'; delete t.stats; delete t.at; await put('trails', custom.map(bare)); openTrail(t.id); },
   keep() { keep(); close(); toast('Kept in My trails'); },
   async deltrail() { const id = cur.id; custom = custom.filter(t => t.id !== id); db.favs = db.favs.filter(x => x !== id); delete db.offline[id]; save(); await put('trails', custom.map(bare)); T.dropOffline(id); close(); hide(); toast('Trail removed'); },
   async dropoff() { await T.dropOffline(cur.id); delete db.offline[cur.id]; save(); close(); chrome(); toast('Offline maps deleted'); },
   gpx() { close(); send(fileName(cur.name) + '.gpx', G.toGPX(cur.name, cur.line), 'application/gpx+xml'); }, gpxpast() { send(fileName(past.name) + '.gpx', G.toGPX(past.name, past.pts), 'application/gpx+xml'); },
   async offline() {
     if (!('caches' in window)) return toast('This browser cannot save maps.');
-    const t = cur; keep(); sheet('<h3>Saving maps for offline use</h3><p id="prog">Starting…</p><progress id="bar" max="1" value="0"></progress><p class="small">Keep the app open until this finishes.</p>'); navigator.storage?.persist?.();
+    const t = cur; keep(); sheet('<h3>Saving maps for offline use</h3><p id="prog">Starting…</p><progress id="bar" max="1" value="0"></progress><p class="small">Keep the app open until this finishes.</p>'); navigator.storage?.persist?.(); I.keepPhotos(t);
     const r = await T.saveOffline(t.id, t.line, (n, all) => { if ($('#prog')) { $('#prog').textContent = `${n} of ${all} map pieces`; $('#bar').value = n / all; } });
     if ($('#prog')) close();
     if (r.bad) toast(r.full ? 'This phone is out of storage.' : `${r.bad} pieces did not download. Save again to get the rest.`, 5000);
@@ -404,7 +500,7 @@ document.addEventListener('pointerdown', e => {
 });
 for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, () => { touching = false; clearTimeout(hold); $('#pocket').classList.remove('hold'); });
 document.addEventListener('contextmenu', e => { if (e.target.closest('#pocket,#prof')) e.preventDefault(); });
-document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; places = null; relist(); } if (e.target.id === 'sort') { sort = e.target.value; relist(); if (sort === 'near' && !db.loc) toast('Tap Near me to sort by distance.'); } if (e.target.id === 'hard') { hard = e.target.value; relist(); } });
+document.addEventListener('input', e => { if (e.target.id === 'q') { shown = 40; query = e.target.value; places = null; relist(); } if (e.target.id === 'sort') { sort = e.target.value; relist(); if (sort === 'near' && !db.loc) toast('Tap Near me to sort by distance.'); } if (e.target.id === 'hard') { hard = e.target.value; shown = 40; relist(); } if (e.target.id === 'feat') { feat = e.target.value; shown = 40; relist(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) close(); if (e.key === 'Enter' && e.target.id === 'q' && query.trim()) { e.target.blur(); findPlaces(); } });
 $('#file').addEventListener('change', e => { const f = e.target.files[0]; if (f) readFile(f).catch(() => toast('Could not read that file.')); });
 document.addEventListener('visibilitychange', () => {
@@ -418,5 +514,6 @@ try { custom = await get('trails') || []; hikes = await get('hikes') || []; live
 try { builtin = await getJSON('data/trails.json'); } catch { toast('The built-in hikes did not load. Check your signal.', 6000); }
 page();
 if (live) resume();
+try { const own = new Set(builtin.filter(t => t.group === 'Bay Area').map(t => t.name)); bay = (await getJSON('data/bay.json')).map(fromBay).filter(t => !own.has(t.name)); relist(); if (mode === 'browse') paint(); } catch { toast('The Bay Area trail list did not load. Check your signal.', 6000); }
 T.trim().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

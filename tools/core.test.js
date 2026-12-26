@@ -70,3 +70,37 @@ test('built-in hikes are complete and plausible', () => {
     if (t.kind === 'loop') assert.ok(G.dist(line[0], line.at(-1)) < 60, t.id + ' does not close');
   }
 });
+test('a route back the same way is out and back, a real loop is not', () => {
+  const half = G.turnsBack([...straight, ...straight.slice(0, -1).reverse()]); near(G.lineLen(half), 2000, 5);
+  const e = .01, sq = [[-122, 37], [-122 + e, 37], [-122 + e, 37 + e], [-122, 37 + e], [-122, 37]]; assert.equal(G.turnsBack(sq), null); assert.equal(G.turnsBack(straight), null);
+});
+test('text lines survive a round trip', () => {
+  const l = [[-122.12345, 37.5], [-122.12, 37.50321], [179.99999, -45.00001], [0, 0]]; assert.deepEqual(G.decode(G.encode(l)), l); assert.deepEqual(G.decode(G.encode(l), 1), [l[0]]);
+});
+test('sights: only close ones, best first when there are too many, in walking order', () => {
+  const at = (n, k, m, side = 0, w = 0) => ({ n, k, p: [-122 + side * M / Math.cos(37 * Math.PI / 180), 37 + m * M], w });
+  const ps = [at('Top', 'Peak', 1900, 50), at('Far peak', 'Peak', 900, 400), at('Falls', 'Waterfall', 500, 80), at('Pond', 'Lake', 100, 200), at('Stone', 'Rock', 1200)];
+  const s = G.sightsOn(straight, ps); assert.deepEqual(s.map(x => x[0]), ['Pond', 'Falls', 'Stone', 'Top']); near(s[1][2], 500, 2);
+  assert.deepEqual(G.sightsOn(straight, ps, 2).map(x => x[0]), ['Falls', 'Top']);
+});
+test('tags come only from what the map says', () => {
+  const w = (tags, len = 100) => ({ tags, len });
+  assert.deepEqual(G.tagsFrom([w({ highway: 'path' })], [], straight), []);
+  assert.deepEqual(G.tagsFrom([w({ dog: 'leashed', surface: 'asphalt' }), w({ dog: 'yes', surface: 'asphalt' })], [['A', 'Waterfall', 0]], straight), ['Dogs allowed', 'Waterfall', 'Paved']);
+  assert.deepEqual(G.tagsFrom([w({ dog: 'no' }, 40), w({ dog: 'yes' }, 60)], [], straight), ['No dogs']); // part of the way is enough to rule dogs out
+});
+test('built-in hikes have tags, photos with credits, and sights that sit on the route', () => {
+  for (const t of JSON.parse(readFileSync(new URL('../data/trails.json', import.meta.url)))) {
+    assert.ok(t.tags.length && t.tags.every(x => G.TAGS.includes(x)), t.id); assert.ok(!(t.tags.includes('No dogs') && t.tags.includes('Dogs allowed')), t.id);
+    assert.ok(t.photos.length, t.id + ' has no photo'); for (const p of t.photos) assert.ok(/^\w\/\w\w\/.+\.jpe?g$/i.test(p[0]) && p[2], t.id + ' ' + p);
+    const L = G.lineLen(G.unpack(t.g)); for (const s of t.sights) assert.ok(s[2] >= 0 && s[2] <= L + 60, t.id + ' ' + s[0]);
+  }
+});
+test('Bay Area trails are complete and plausible', () => {
+  const ts = JSON.parse(readFileSync(new URL('../data/bay.json', import.meta.url))); assert.ok(ts.length > 3000, String(ts.length)); assert.equal(new Set(ts.map(t => t[0])).size, ts.length, 'ids repeat');
+  for (const [id, name, , , loop, len, up, enc, dz, tags, sights] of ts) {
+    const l = G.decode(enc); let v = 0; const z = dz.map(d => v += d);
+    assert.ok(name && l.length > 1 && l.every(p => p[0] > -123.8 && p[0] < -120.8 && p[1] > 36.5 && p[1] < 39.3), id); assert.ok(z.length > 1 && z.every(h => h > -60 && h < 1500), id + ' ' + z);
+    near(len / (G.lineLen(l) * (loop ? 1 : 2)), 1, .02); assert.ok(up >= 0 && tags.every(i => G.TAGS[i]) && sights.every(s => s.length === 5), id);
+  }
+});

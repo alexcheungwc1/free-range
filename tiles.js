@@ -132,6 +132,7 @@ export function style(metric) {
     sources: {
       omt: { type: 'vector', tiles: ['t://map/{z}/{x}/{y}'], maxzoom: 14, attribution: `<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles, ${OSM}` },
       dem: { type: 'raster-dem', tiles: ['t://dem/{z}/{x}/{y}'], tileSize: 256, maxzoom: 13, encoding: 'terrarium', attribution: 'Terrain: Mapzen, USGS and others' },
+      ground: { type: 'raster-dem', tiles: ['t://dem/{z}/{x}/{y}'], tileSize: 256, maxzoom: 13, encoding: 'terrarium' }, // the same tiles, for 3D
       topo: { type: 'raster', tiles: ['t://topo/{z}/{x}/{y}'], tileSize: 256, maxzoom: 16, attribution: 'USGS' },
       sat: { type: 'raster', tiles: ['t://sat/{z}/{x}/{y}'], tileSize: 256, maxzoom: 16, attribution: 'USGS' },
       otm: { type: 'raster', tiles: ['t://otm/{z}/{x}/{y}'], tileSize: 256, maxzoom: 17, attribution: `${OSM}, © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)` },

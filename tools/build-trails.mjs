@@ -1,10 +1,12 @@
 // Rebuilds data/trails.json from OpenStreetMap paths and open terrain tiles:
 //   node tools/build-trails.mjs <cache folder> [hike id ...]
+// Sights come from <cache folder>/s-<hike id>.json where present, photos from tools/photos.json.
 // Downloads are kept in the cache folder, so a second run is quick.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
 import * as G from '../core.js';
 import { HIKES } from './hikes.mjs';
+import { DROP, extra } from './extras.mjs';
+import { terrain } from './terrain.mjs';
 
 const cached = process.argv.includes('--cached'); // use only what is already downloaded
 const [dir, ...only] = process.argv.slice(2).filter(a => a !== '--cached');
@@ -24,38 +26,14 @@ async function overpass(id, q) {
     } catch (e) { if (n === 7) throw e; await wait(/429/.test(e.message) ? 60000 : 5000); }
   }
 }
-// Just enough PNG for terrain tiles: 8-bit RGB or RGBA, not interlaced.
-export function readPNG(b) {
-  let o = 8, w, h, ch; const idat = [];
-  while (o < b.length) {
-    const n = b.readUInt32BE(o), t = b.toString('latin1', o + 4, o + 8), d = b.subarray(o + 8, o + 8 + n);
-    if (t === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); ch = { 2: 3, 6: 4 }[d[9]]; if (d[8] !== 8 || !ch || d[12]) throw new Error('PNG type'); }
-    if (t === 'IDAT') idat.push(d); o += n + 12;
-  }
-  const raw = inflateSync(Buffer.concat(idat)), px = new Uint8Array(w * h * ch), S = w * ch;
-  for (let y = 0; y < h; y++) {
-    const f = raw[y * (S + 1)];
-    for (let i = 0; i < S; i++) {
-      const a = i >= ch ? px[y * S + i - ch] : 0, u = y ? px[(y - 1) * S + i] : 0, c = y && i >= ch ? px[(y - 1) * S + i - ch] : 0;
-      const p = a + u - c, pa = Math.abs(p - a), pb = Math.abs(p - u), pc = Math.abs(p - c);
-      px[y * S + i] = raw[y * (S + 1) + 1 + i] + [0, a, u, (a + u) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? u : c][f];
-    }
-  }
-  return { px, ch };
-}
-const mem = new Map();
-function getTile(z, x, y) {
-  const k = `dem-${z}-${x}-${y}`;
-  if (!mem.has(k)) mem.set(k, (async () => {
-    const f = `${dir}/${k}.png`;
-    if (!existsSync(f)) { const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error('terrain ' + r.status); writeFileSync(f, Buffer.from(await r.arrayBuffer())); }
-    const { px, ch } = readPNG(readFileSync(f)), h = new Float32Array(65536);
-    for (let i = 0; i < 65536; i++) h[i] = px[i * ch] * 256 + px[i * ch + 1] + px[i * ch + 2] / 256 - 32768;
-    return { h };
-  })());
-  return mem.get(k);
-}
+const getTile = terrain(dir);
 
+const photos = JSON.parse(readFileSync(new URL('photos.json', import.meta.url), 'utf8')), latin = s => s.replace(/[\u3000-\u9fff]+/g, '').trim();
+function sightsFor(s, line) {
+  const f = `${dir}/s-${s.id}.json`, found = existsSync(f) ? G.placesFrom(JSON.parse(readFileSync(f, 'utf8'))) : [], add = extra(s.id).more.map(([n, k, y, x]) => ({ n, k, p: x ? [x, y] : line.at(-1).slice(0, 2), w: 2 }));
+  const all = [...add, ...found.map(p => ({ ...p, n: latin(p.n) }))].filter(p => /[a-z]{3}/i.test(p.n) && !DROP.test(p.n));
+  return G.sightsOn(line, all, 8);
+}
 const out = [], bad = [];
 for (const s of HIKES) {
   if (only.length && !only.includes(s.id)) continue;
@@ -84,7 +62,7 @@ for (const s of HIKES) {
     console.log(`${Math.abs(off) > .15 || snap > 250 ? '!!' : 'ok'} ${s.id.padEnd(17)} ${mi.toFixed(1)} mi (quoted ${s.mi}) gain ${Math.round(st.up * 3.28)} ft, ${Math.round(st.low * 3.28)}-${Math.round(st.high * 3.28)} ft, ${st.hard}, pts ${l3.length}, snap ${r.snaps.map(x => Math.round(x.d))}`);
     const { id, name, area, group, kind, note } = s;
     // The profile is stored once, evenly spaced, so the climb figures match the build.
-    out.push({ id, name, area, group, kind, note, g: G.pack(l3), prof: prof.map((v, i) => i ? v - prof[i - 1] : v) });
+    out.push({ id, name, area, group, kind, note, g: G.pack(l3), prof: prof.map((v, i) => i ? v - prof[i - 1] : v), tags: extra(id).tags, sights: sightsFor(s, l3), photos: photos[id] || [] });
   } catch (e) { bad.push(s.id); console.log('XX', s.id, e.message); }
 }
 if (!only.length) { writeFileSync(new URL('../data/trails.json', import.meta.url), JSON.stringify(out)); console.log(out.length, 'hikes saved.', bad.length ? 'Failed: ' + bad.join(', ') : ''); }

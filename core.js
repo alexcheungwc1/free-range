@@ -53,6 +53,13 @@ export function resample(line, step) {
   return Array.from({ length: n + 1 }, (_, i) => along(line, L * i / n, c));
 }
 
+// If a line returns the way it came, give the outward half.
+export function turnsBack(line) {
+  const c = cumulative(line), L = c.at(-1); if (L < 200 || dist(line[0], line.at(-1)) > 60) return null; const half = slice(line, 0, L / 2, c);
+  for (let k = .05; k < 1; k += .05) if (nearLine(along(line, L / 2 * (1 + k), c), half).d > 25) return null;
+  return half;
+}
+
 // ---------- OpenStreetMap paths -> one walkable line ----------
 const key = p => p[0].toFixed(7) + ',' + p[1].toFixed(7);
 const geom = g => (g || []).filter(Boolean).map(q => [q.lon, q.lat]);
@@ -123,15 +130,43 @@ export function stitch(lines) {
   return { line, kind: 'line' };
 }
 export const bboxAround = (p, km) => { const dy = km / 111.2, dx = dy / Math.cos(p[1] * RAD); return [p[1] - dy, p[0] - dx, p[1] + dy, p[0] + dx].map(n => n.toFixed(4)).join(','); };
-export const nearbyQuery = b => `[out:json][timeout:60];way["highway"~"^(path|footway|track|steps|bridleway)$"]["name"](${b});out tags geom;relation["route"~"^(hiking|foot)$"]["name"](${b});out body geom(${b});`;
+export const nearbyQuery = b => `[out:json][timeout:60];way["highway"~"^(path|footway|track|steps|bridleway)$"]["name"](${b});out tags geom;relation["route"~"^(hiking|foot)$"]["name"](${b});out body geom(${b});(nwr["name"]["natural"~"^(peak|arch|water|beach|rock|cave_entrance)$"](${b});nwr["name"]["waterway"="waterfall"](${b});nwr["tourism"~"^(viewpoint|camp_site)$"]["name"](${b}););out tags center;`;
+// ---------- sights and tags ----------
+const SIGHT = t => t.waterway === 'waterfall' ? 'Waterfall' : t.natural === 'peak' || t.natural === 'volcano' ? 'Peak' : t.tourism === 'viewpoint' ? 'Viewpoint' : t.natural === 'arch' ? 'Arch' : t.natural === 'beach' ? 'Beach'
+  : t.natural === 'water' && !/^(wastewater|basin|reflecting_pool|pool)$/.test(t.water || '') && !/tank|sewage|pool/i.test(t.name) ? 'Lake' : t.natural === 'cave_entrance' ? 'Cave' : /^(rock|stone)$/.test(t.natural) ? 'Rock' : t.natural === 'glacier' ? 'Glacier' : /camp_site|_hut/.test(t.tourism || '') ? 'Camp' : '';
+const REACH = { Lake: 250, Beach: 250, Glacier: 600, Camp: 200, Landmark: 400 };
+export const placesFrom = elements => elements.flatMap(e => { const t = e.tags || {}, k = t.name && !e.geometry && !e.members && SIGHT(t), at = e.center || e; return k && at.lat != null && !/private|no/.test(t.access || '') ? [{ n: t.name, k, p: [at.lon, at.lat], w: t.wikidata || t.wikipedia ? 1 : 0 }] : []; });
+// Named places beside a trail, in walking order: [name, kind, metres from the start, lon, lat].
+export function sightsOn(line, places, max = 8) {
+  const X = line.map(p => p[0]), Y = line.map(p => p[1]), b = [Math.min(...X) - .008, Math.min(...Y) - .006, Math.max(...X) + .008, Math.max(...Y) + .006], cum = cumulative(line), got = new Map();
+  for (const s of places) {
+    if (s.p[0] < b[0] || s.p[0] > b[2] || s.p[1] < b[1] || s.p[1] > b[3]) continue;
+    const near = nearLine(s.p, line, cum); if (near.d > (REACH[s.k] || 110)) continue;
+    const old = got.get(s.n); if (!old || near.d < old.d) got.set(s.n, { ...s, ...near });
+  }
+  const rank = s => s.w * 3 + ({ Waterfall: 4, Arch: 4, Landmark: 4, Peak: 3, Viewpoint: 3, Beach: 2, Lake: 2, Glacier: 3, Cave: 2, Rock: 1, Camp: 0 })[s.k];
+  return [...got.values()].sort((a, b) => rank(b) - rank(a) || a.d - b.d).slice(0, max).sort((a, b) => a.m - b.m).map(s => [s.n, s.k, Math.round(s.m), +s.p[0].toFixed(5), +s.p[1].toFixed(5)]);
+}
+// Tags are only given when the map data says so. A missing tag means unknown, not "no".
+export const TAGS = ['Dogs allowed', 'No dogs', 'Views', 'Waterfall', 'Lake', 'Beach', 'Forest', 'Wildflowers', 'No shade', 'Rocky', 'Scramble', 'Camping', 'Paved', 'Stairs', 'Wheelchair access', 'Bikes', 'Horses', 'Historic', 'Wildlife', 'Permit needed'];
+export function tagsFrom(ways, sights, line) {
+  const out = new Set(), total = ways.reduce((a, w) => a + w.len, 0) || 1, part = f => ways.reduce((a, w) => a + (f(w.tags) ? w.len : 0), 0) / total, has = k => sights.some(s => s[1] === k);
+  if (part(t => /^(yes|leashed|unleashed|designated)$/.test(t.dog || '')) > .6) out.add('Dogs allowed'); if (part(t => t.dog === 'no') > .3) out.add('No dogs');
+  if (has('Peak') || has('Viewpoint')) out.add('Views'); for (const k of ['Waterfall', 'Lake', 'Beach']) if (has(k)) out.add(k); if (has('Camp')) out.add('Camping');
+  if (part(t => /^(paved|asphalt|concrete)/.test(t.surface || '')) > .7) out.add('Paved'); if (part(t => /^(rock|rocky|stone|scree|pebblestone|bare_rock)$/.test(t.surface || '')) > .25) out.add('Rocky');
+  if (part(t => /demanding_mountain|alpine/.test(t.sac_scale || '')) > .05) out.add('Scramble'); if (part(t => t.highway === 'steps') > .15) out.add('Stairs');
+  if (part(t => /^(yes|designated)$/.test(t.wheelchair || '')) > .8) out.add('Wheelchair access'); if (part(t => /^(yes|designated|permissive)$/.test(t.bicycle || '') || t.highway === 'cycleway') > .7) out.add('Bikes'); if (part(t => /^(yes|designated|permissive)$/.test(t.horse || '')) > .7) out.add('Horses'); if (part(t => (t.foot || t.access) === 'permit') > .2) out.add('Permit needed');
+  return TAGS.filter(t => out.has(t));
+}
 export function parseNearby(elements) {
-  const by = new Map(), out = [], names = new Set();
-  const add = (id, name, lines, src) => {
+  const by = new Map(), out = [], names = new Set(), places = placesFrom(elements);
+  const add = (id, name, lines, src, ways = []) => {
     const s = stitch(lines); if (!s) return;
     const len = lineLen(s.line); if (len < 800) return;
     let line = s.line, kind = s.kind;
     if (kind === 'line') kind = dist(line[0], line.at(-1)) < 60 ? 'loop' : 'out';
-    out.push({ id, name, kind, src, line: simplify(line, 3) });
+    line = simplify(line, 3); const sights = sightsOn(line, places);
+    out.push({ id, name, kind, src, line, sights, tags: tagsFrom(ways, sights, line) });
   };
   for (const e of elements) if (e.type === 'relation' && e.tags?.name) {
     const ls = (e.members || []).filter(m => m.type === 'way' && m.geometry).flatMap(m => { const parts = [[]]; m.geometry.forEach(q => q ? parts.at(-1).push([q.lon, q.lat]) : parts.push([])); return parts.filter(x => x.length > 1); });
@@ -141,7 +176,7 @@ export function parseNearby(elements) {
     const t = e.tags || {}; if (e.type !== 'way' || !t.name || t.footway === 'sidewalk' || names.has(t.name) || /^(private|no)$/.test(t.foot || t.access || '')) continue;
     if (!by.has(t.name)) by.set(t.name, []); by.get(t.name).push(e);
   }
-  for (const [name, ws] of by) add('w' + Math.min(...ws.map(w => w.id)), name, ws.map(w => geom(w.geometry)), 'Named trail');
+  for (const [name, ws] of by) add('w' + Math.min(...ws.map(w => w.id)), name, ws.map(w => geom(w.geometry)), 'Named trail', ws.map(w => ({ tags: w.tags, len: lineLen(geom(w.geometry)) })));
   return out;
 }
 
@@ -180,9 +215,9 @@ export function trailStats(line, prof, kind) {
   const one = lineLen(line), c = climb(prof), twice = kind === 'out';
   const len = one * (twice ? 2 : 1), up = twice ? c.up + c.down : c.up;
   // The National Park Service (Shenandoah) formula: sqrt(gain in feet * 2 * miles).
-  const score = Math.sqrt(up * 3.28084 * 2 * len / 1609.344);
-  return { len, up, high: Math.max(...prof), low: Math.min(...prof), hard: len > 40000 ? 'Multi-day' : score < 50 ? 'Easy' : score < 100 ? 'Moderate' : score < 200 ? 'Hard' : 'Very hard', mins: hikeMins(len, up) };
+  return { len, up, high: Math.max(...prof), low: Math.min(...prof), hard: grade(len, up), mins: hikeMins(len, up) };
 }
+export function grade(len, up) { const score = Math.sqrt(up * 3.28084 * 2 * len / 1609.344); return len > 40000 ? 'Multi-day' : score < 50 ? 'Easy' : score < 100 ? 'Moderate' : score < 200 ? 'Hard' : 'Very hard'; }
 // Naismith-style walking time: 3 mph, plus 30 minutes per 1,000 ft climbed.
 export const hikeMins = (len, up) => len / 80.5 + up / 304.8 * 30;
 
@@ -282,6 +317,10 @@ export function contours(h, z, x, y, step, unit) {
 // ---------- compact trail files ----------
 export const pack = line => { let x = 0, y = 0, e = 0; return line.flatMap(p => { const a = Math.round(p[0] * 1e5), b = Math.round(p[1] * 1e5), c = Math.round(p[2] || 0), o = [a - x, b - y, c - e]; x = a; y = b; e = c; return o; }); };
 export const unpack = f => { const o = []; let x = 0, y = 0, e = 0; for (let i = 0; i < f.length; i += 3) { x += f[i]; y += f[i + 1]; e += f[i + 2]; o.push([x / 1e5, y / 1e5, e]); } return o; };
+
+// Text form of a line (the common "encoded polyline"), small and quick to read. No heights.
+export const encode = line => { let x = 0, y = 0, s = ''; const put = v => { v = v < 0 ? ~(v << 1) : v << 1; while (v >= 32) { s += String.fromCharCode((32 | v & 31) + 63); v >>= 5; } s += String.fromCharCode(v + 63); }; for (const p of line) { const a = Math.round(p[1] * 1e5), b = Math.round(p[0] * 1e5); put(a - y); put(b - x); y = a; x = b; } return s; };
+export function decode(s, max = Infinity) { const o = []; let i = 0, x = 0, y = 0; const take = () => { let r = 0, k = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << k; k += 5; } while (b >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }; while (i < s.length && o.length < max) { y += take(); x += take(); o.push([x / 1e5, y / 1e5]); } return o; }
 
 // ---------- sunset ----------
 // Works without signal. Good to a couple of minutes on flat ground. Null in polar day or night.
