@@ -64,13 +64,25 @@ function page() {
   $('#head').innerHTML = `<button class="pill dark sq" data-a="drawer" aria-label="Menu">${svg('<path d="M4 7h16M4 12h16M4 17h10"/>')}</button><b aria-hidden="true">${tab === 'hikes' ? 'My hikes' : 'Free Range'}</b>${tab === 'hikes' ? '<i class="sq"></i>' : '<button class="pill dark" data-a="nearme">Near me</button>'}`;
   $('#page').innerHTML = tab === 'hikes' ? hikesPage() : explorePage(); onScroll();
 }
-// The big title shrinks into the top bar, and the tab bar shrinks while you scroll down.
-let lastY = 0;
+// The tab bar's size follows the scroll: small is 0 (full) to 1 (icons only), over 120 pixels of travel.
+// It holds wherever your finger stops, and glides to the nearer size once you let go.
+let lastY = 0, small = 0, finger = false, restT, glide = 0;
+const setSmall = m => { small = m; $('#tabs').style.setProperty('--m', m.toFixed(3)); };
+function glideTo(to) {
+  cancelAnimationFrame(glide); clearTimeout(restT); if (calm.matches) return setSmall(to);
+  const from = small, t0 = performance.now(), step = t => { const k = Math.max(0, Math.min(1, (t - t0) / 260)); setSmall(from + (to - from) * (1 - (1 - k) ** 3)); if (k < 1) glide = requestAnimationFrame(step); };
+  if (from !== to) glide = requestAnimationFrame(step);
+}
+const rest = () => { clearTimeout(restT); if (!finger && small > 0 && small < 1) restT = setTimeout(() => glideTo(small > .5 && scrollY > 60 ? 1 : 0), 120); };
+addEventListener('touchstart', () => { finger = true; clearTimeout(restT); }, { passive: true });
+for (const n of ['touchend', 'touchcancel']) addEventListener(n, e => { finger = e.touches.length > 0; rest(); }, { passive: true });
+// The big title shrinks into the top bar.
 function onScroll() {
   const y = Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight)), h = $('#hero h1'); if (!h) return;
   const p = Math.max(0, Math.min(1, (y - h.offsetTop + $('#head').offsetHeight - 8) / 40));
   $('#head').style.setProperty('--p', p); h.style.opacity = 1 - p; h.style.transform = p ? `scale(${1 - .3 * p})` : '';
-  if (y < 40) { body.remove('mini'); lastY = y; } else if (Math.abs(y - lastY) > 6) { body.toggle('mini', y > lastY); lastY = y; }
+  if (y !== lastY && !body.contains('menu')) { cancelAnimationFrame(glide); setSmall(Math.max(0, Math.min(1, y / 120, small + (y - lastY) / 120))); rest(); }
+  lastY = y;
 }
 addEventListener('scroll', onScroll, { passive: true });
 $('#dock').addEventListener('scroll', () => named(), { passive: true });
@@ -87,7 +99,7 @@ function menuItems(k) {
 }
 function openMenu(k) {
   $('#menu').innerHTML = menuItems(k).map(([a, v, l, i]) => `<button data-a="${a}" data-v="${esc(v)}">${svg(i)}<span>${esc(l)}</span></button>`).join('');
-  body.add('menu'); body.remove('mini'); $('.grow').inert = false; $('#veil').hidden = false; $('[data-a=plus]').setAttribute('aria-expanded', 'true'); $('#menu button').focus({ preventScroll: true, focusVisible: false });
+  body.add('menu'); glideTo(0); $('.grow').inert = false; $('#veil').hidden = false; $('[data-a=plus]').setAttribute('aria-expanded', 'true'); $('#menu button').focus({ preventScroll: true, focusVisible: false });
 }
 function closeMenu(refocus) { if (!body.contains('menu')) return; body.remove('menu'); $('.grow').inert = true; $('#veil').hidden = true; $('[data-a=plus]').setAttribute('aria-expanded', 'false'); if (refocus) $('[data-a=plus]').focus(); }
 const calm = matchMedia('(prefers-reduced-motion:reduce)'), EASE = 'cubic-bezier(.2,.8,.2,1)';
@@ -517,7 +529,7 @@ const ACT = {
   tab(v) {
     if (v === tab && (mode === 'browse' || !mode)) return mode || scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' });
     const dir = ORDER.indexOf(v) > ORDER.indexOf(tab) ? 1 : -1; if (mode === 'browse') seen = { center: map.getCenter(), zoom: map.getZoom() };
-    tab = v; if (v === 'map') { cur = past = null; show('browse'); if (mapOK) T.setBase(map, db.base, usHere()); } else { mode ? hide() : page(); scrollTo(0, 0); lastY = 0; body.remove('mini'); }
+    tab = v; if (v === 'map') { cur = past = null; show('browse'); if (mapOK) T.setBase(map, db.base, usHere()); } else { mode ? hide() : page(); scrollTo(0, 0); lastY = 0; glideTo(0); }
     if (!calm.matches) $(v === 'map' ? '#screen' : '#page').animate([{ transform: `translateX(${dir * (v === 'map' ? 100 : 30)}%)`, opacity: v === 'map' ? 1 : 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: EASE });
   },
   plus() { body.contains('menu') ? closeMenu(true) : openMenu('plus'); }, drawer: openDrawer,
