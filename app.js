@@ -51,21 +51,32 @@ function sheet(html) { if ($('#sheet').hidden) back = document.activeElement; $(
 function close() { $('#sheet').hidden = $('#shade').hidden = true; back?.isConnected && back.focus(); }
 
 // ---------- pages ----------
+const TABICON = { explore: '<circle cx="12" cy="12" r="9"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/>', map: '<path d="M3 6.500l6-2.500 6 2.500 6-2.500v13.500l-6 2.500-6-2.500-6 2.500zM9 4v13.500M15 6.500V20"/>', hikes: '<path d="M2 19l7-12 4 7 2.500-4L22 19z"/>' };
 const TABS = { explore: 'Explore', map: 'Map', hikes: 'My hikes' };
 function page() {
-  $('#tabs').innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-a="tab" data-v="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${v}</button>`).join('');
-  $('#page').innerHTML = tab === 'hikes' ? hikesPage() : explorePage();
+  $('#tabs').innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-a="tab" data-v="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${TABICON[k]}</svg>${v}</button>`).join('');
+  $('#page').innerHTML = tab === 'hikes' ? hikesPage() : explorePage(); scrolled();
+}
+const scrolled = () => document.body.classList.toggle('scrolled', scrollY > ($('#hero')?.offsetHeight || 0) - 60);
+addEventListener('scroll', scrolled, { passive: true });
+// A popular hike for the top of the page: near you if there are any, and a new one each day.
+function pickHike() {
+  const ts = builtin.filter(t => t.photos?.length).map(ready), near = ts.filter(t => G.dist(db.loc || HOME, t.at) < 120e3), l = near.length ? near : ts, d = new Date();
+  return l[Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) % l.length];
 }
 const liveCard = () => live ? `<button class="card row now" data-a="resume"><span class="g"><b>${esc(live.name)}</b><small>${far(live.track.len)} so far</small></span><span>Resume</span></button>` : '';
 function explorePage() {
   const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
-  return `<h1>Free Range</h1>${liveCard()}
-  <div class="search"><input id="q" type="search" enterkeyhint="search" placeholder="Hike, park or town" aria-label="Search hikes" value="${esc(query)}"><button class="btn" data-a="nearme">Near me</button></div>
+  const t = pickHike(), p = t?.photos[0];
+  return `<header id="hero" class="${query ? 'slim' : ''}">${p ? I.shot(p) : ''}<div><div class="bar"><h1>Free Range</h1><button class="pill dark" data-a="nearme">Near me</button></div>
+  <input id="q" class="dark" type="search" enterkeyhint="search" placeholder="Hike, park or town" aria-label="Search hikes" value="${esc(query)}">
+  ${t ? `<button class="pick" data-a="open" data-v="${esc(t.id)}"><small>Today's pick, ${esc(t.area)}</small><b>${esc(t.name)}</b><span>${far(t.stats.len)}, ${high(t.stats.up)} climb, ${t.stats.hard.toLowerCase()}</span></button><small class="credit">${I.credit(p)}</small>` : ''}</div></header>
+  ${p ? I.glow(p) : '<div class="spill"></div>'}<div class="wrap">${liveCard()}
   <div class="chips scroll">${['All', 'Popular', 'Saved', 'Bay Area', 'California', 'US', 'World', 'Mine'].map(g => `<button class="chip ${g === group ? 'on' : ''}" data-a="group" data-v="${g}">${g}</button>`).join('')}</div>
-  <div class="picks"><select id="sort" aria-label="Sort by">${opt('near', 'Closest', sort) + opt('short', 'Shortest', sort) + opt('long', 'Longest', sort) + opt('flat', 'Least climb', sort)}</select>
-  <select id="hard" aria-label="Difficulty">${opt('', 'Difficulty', hard) + ['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].map(x => opt(x, x, hard)).join('')}</select><select id="feat" aria-label="Feature">${opt('', 'Feature', feat) + G.TAGS.map(x => opt(x, x, feat)).join('')}</select></div>
+  <div class="picks"><label><select id="sort" aria-label="Sort by">${opt('near', 'Closest', sort) + opt('short', 'Shortest', sort) + opt('long', 'Longest', sort) + opt('flat', 'Least climb', sort)}</select></label>
+  <label><select id="hard" aria-label="Difficulty">${opt('', 'Difficulty', hard) + ['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].map(x => opt(x, x, hard)).join('')}</select></label><label><select id="feat" aria-label="Feature">${opt('', 'Feature', feat) + G.TAGS.map(x => opt(x, x, feat)).join('')}</select></label></div>
   <div id="list">${list()}</div>
-  <p class="small foot">Trails and maps © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. More Bay Area trails from USGS, the National Park Service, Midpen, San Mateo and Marin counties, and the Metropolitan Transportation Commission. Photos from Wikimedia Commons. Always check park alerts, permits and closures before you go.</p>`;
+  <p class="small foot">Trails and maps © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. More Bay Area trails from USGS, the National Park Service, Midpen, San Mateo and Marin counties, and the Metropolitan Transportation Commission. Photos from Wikimedia Commons. Always check park alerts, permits and closures before you go.</p></div>`;
 }
 // The shape of the actual trail, drawn small.
 function shape(line) {
@@ -75,8 +86,8 @@ function shape(line) {
 }
 function row(t) {
   ready(t); const s = t.stats, away = db.loc && G.dist(db.loc, t.at);
-  return `<button class="row" data-a="open" data-v="${esc(t.id)}">${t.photos?.length ? I.thumb(t.photos[0]) : shape(t.line)}<span class="g"><b>${esc(t.name)}${db.favs.includes(t.id) ? ' <i class="fav" aria-label="Saved">★</i>' : ''}</b><small>${esc(t.area || t.src || 'Added by you')}${away ? `, ${far(away)} away` : ''}</small>
-  <small class="facts">${far(s.len)}, ${high(s.up)} climb, <span class="h h${['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].indexOf(s.hard)}">${s.hard}</span></small></span></button>`;
+  return `<button class="row" data-a="open" data-v="${esc(t.id)}">${t.photos?.length ? I.thumb(t.photos[0]) : shape(t.line)}<span class="g"><b>${esc(t.name)}${db.favs.includes(t.id) ? ' <i class="fav" aria-label="Saved">★</i>' : ''}</b><small class="facts">${far(s.len)}, ${high(s.up)} climb, <span class="h h${['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].indexOf(s.hard)}">${s.hard}</span></small>
+  <small>${esc(t.area || t.src || 'Added by you')}${away ? `, ${far(away)} away` : ''}</small></span></button>`;
 }
 function list() {
   const q = query.trim().toLowerCase();
@@ -91,13 +102,13 @@ function list() {
 }
 const relist = () => { if ($('#list')) $('#list').innerHTML = list(); };
 function hikesPage() {
-  const sum = k => hikes.reduce((a, h) => a + h[k], 0), tile = (v, l) => `<div class="tile"><b>${v}</b><small>${l}</small></div>`;
-  return `<h1>My hikes</h1>${liveCard()}
-  ${hikes.length ? `<div class="tiles">${tile(hikes.length, hikes.length === 1 ? 'hike' : 'hikes')}${tile(far(sum('len')), 'walked')}${tile(high(sum('up')), 'climbed')}${tile(mins(sum('moving') / 60), 'moving')}</div>` : ''}
-  <div class="card gap">${[...hikes].sort((a, b) => b.start - a.start).map(h => `<button class="row" data-a="past" data-v="${esc(h.id)}"><span class="g"><b>${esc(h.name)}</b><small>${new Date(h.start).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</small><small class="facts">${far(h.len)}, ${high(h.up)} climb, ${mins(h.moving / 60)}</small></span></button>`).join('') || '<div class="row dim">Finished hikes appear here with their map, distance and climb.</div>'}</div>
+  const sum = k => hikes.reduce((a, h) => a + h[k], 0);
+  return `<header id="hero" class="plain"><div><div class="bar"><h1>My hikes</h1></div>
+  ${hikes.length ? `<div class="sum"><b>${far(sum('len'))}</b><small>walked</small><div class="stats dark">${stat(hikes.length, hikes.length === 1 ? 'hike' : 'hikes')}${stat(high(sum('up')), 'climbed')}${stat(mins(sum('moving') / 60), 'moving')}</div></div>` : ''}</div></header><div class="spill"></div><div class="wrap">${liveCard()}
+  <div class="card">${[...hikes].sort((a, b) => b.start - a.start).map(h => `<button class="row" data-a="past" data-v="${esc(h.id)}"><span class="g"><b>${esc(h.name)}</b><small>${new Date(h.start).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</small><small class="facts">${far(h.len)}, ${high(h.up)} climb, ${mins(h.moving / 60)}</small></span></button>`).join('') || '<div class="row dim">Finished hikes appear here with their map, distance and climb.</div>'}</div>
   <h2>Units</h2><div class="chips"><button class="chip ${db.metric ? '' : 'on'}" data-a="units" data-v="">Miles and feet</button><button class="chip ${db.metric ? 'on' : ''}" data-a="units" data-v="1">Kilometers and meters</button></div>
   <h2>Backup</h2><div class="btns"><button class="btn" data-a="backup">Export backup</button><button class="btn" data-a="import">Import file</button></div>
-  <p class="small">Hikes are stored only on this phone, so export a backup now and then. Import takes a backup or a GPX file.</p>`;
+  <p class="small">Hikes are stored only on this phone, so export a backup now and then. Import takes a backup or a GPX file.</p></div>`;
 }
 
 // ---------- finding trails anywhere ----------
@@ -219,7 +230,7 @@ function paintTrack() {
   if (run.length > 1) f.push(ls(run, { gap: false }));
   map.getSource('track').setData(fc(f));
 }
-const pad = () => ({ top: 74, bottom: (mode === 'trail' ? innerHeight * .54 : Math.min($('#dock').offsetHeight, innerHeight * .54)) + 26, left: 34, right: 84 });
+const pad = () => ({ top: $('#top').offsetTop + 66, bottom: (mode === 'trail' ? innerHeight * .54 : Math.min($('#dock').offsetHeight, innerHeight * .54)) + 26, left: 34, right: 84 });
 function frame() {
   if (!map) return; map.stop();
   if (mode === 'plan') return;
@@ -232,8 +243,8 @@ function centre() { const c = me?.p || db.loc; if (c) map.easeTo({ center: c, zo
 
 function chrome() {
   const title = mode === 'plan' ? 'Build a route' : mode === 'browse' ? 'Trailheads' : mode === 'past' ? past.name : cur ? cur.name : live?.name || 'Hike';
-  $('#top').innerHTML = `<button class="pane sq" data-a="back" aria-label="Back">‹</button><div class="pane ttl"><b>${esc(title)}</b></div>${mode === 'trail' ? `<button class="pane sq star ${db.favs.includes(cur.id) ? 'on' : ''}" data-a="fav" aria-label="Save this hike" aria-pressed="${db.favs.includes(cur.id)}">${db.favs.includes(cur.id) ? '★' : '☆'}</button>` : ''}`;
-  $('#tools').innerHTML = `<button class="pane" data-a="layers">Layers</button><button class="pane ${follow ? 'on' : ''}" data-a="me">Find me</button><button class="pane ${three ? 'on' : ''}" data-a="three" aria-pressed="${three}">3D</button>${mode === 'hike' ? '<button class="pane" data-a="whole">Whole trail</button><button class="pane" data-a="pocket">Pocket</button><button class="pane" data-a="share">Share spot</button>' : ''}`;
+  $('#top').innerHTML = `<button class="pane glass sq" data-a="back" aria-label="Back">‹</button>${mode === 'trail' ? '' : `<div class="pane glass ttl"><b>${esc(title)}</b></div>`}${mode === 'trail' ? `<button class="pane glass sq star ${db.favs.includes(cur.id) ? 'on' : ''}" data-a="fav" aria-label="Save this hike" aria-pressed="${db.favs.includes(cur.id)}">${db.favs.includes(cur.id) ? '★' : '☆'}</button>` : ''}`;
+  $('#tools').innerHTML = `<button data-a="layers">Layers</button><button class="${follow ? 'on' : ''}" data-a="me">Find me</button><button class="${three ? 'on' : ''}" data-a="three" aria-pressed="${three}">3D</button>${mode === 'hike' ? '<button data-a="whole">Whole trail</button><button data-a="pocket">Pocket</button><button data-a="share">Share spot</button>' : ''}`;
   dock();
 }
 // Elevation profile. Drag across it to see any point on the map.
@@ -280,13 +291,13 @@ function planDock() {
 function dock() {
   const d = $('#dock');
   if (mode === 'browse') d.innerHTML = `<div class="btns"><button class="btn" data-a="here">Find trails</button><button class="btn" data-a="plan">Build route</button><button class="btn go" data-a="free">${live ? 'Resume' : 'Record'}</button></div>`;
-  if (mode === 'trail' && fly) return void (d.innerHTML = '<div class="line" style="font-size:16px"><b id="flown">Loading the terrain…</b></div><div class="btns"><button class="btn" data-a="nofly">Stop flyover</button></div>');
+  if (mode === 'trail' && fly) return void (d.innerHTML = `<h3>${esc(cur.name)}</h3><p id="flown">Loading the terrain…</p><div class="btns"><button class="btn" data-a="nofly">Stop flyover</button></div>`);
   if (mode === 'plan') return planDock();
   if (mode === 'trail') {
     const t = cur, s = t.stats, saved = db.offline[t.id];
-    d.innerHTML = `<div class="stats">${stat(far(s.len), KIND[t.kind].toLowerCase())}${stat(high(s.up), 'climb')}${stat(mins(s.mins), 'moving time')}${stat(s.hard, 'difficulty')}</div>
-    <div class="btns"><button class="btn go" data-a="begin">${live ? 'Hike in progress' : 'Start hike'}</button><button class="btn" data-a="offline">${saved ? 'Saved offline ✓' : 'Save offline'}</button><button class="btn sq" data-a="more" aria-label="More options">⋯</button></div>
-    <div class="btns"><button class="btn" data-a="fly">3D flyover</button></div><div id="photos">${I.strip(t)}</div>${I.chips(t.tags, allTags)}${t.note ? `<p>${esc(t.note)}</p>` : ''}
+    d.innerHTML = `${I.lead(t, esc(t.area || t.src || 'Added by you'))}<div class="stats">${stat(far(s.len), KIND[t.kind].toLowerCase())}${stat(high(s.up), 'climb')}${stat(mins(s.mins), 'moving time')}${stat(s.hard, 'difficulty')}</div>
+    <div class="btns"><button class="btn go" data-a="begin">${live ? 'Hike in progress' : 'Start hike'}</button></div><div class="btns"><button class="btn" data-a="fly">3D flyover</button><button class="btn" data-a="offline">${saved ? 'Saved offline ✓' : 'Save offline'}</button><button class="btn sq" data-a="more" aria-label="More options">⋯</button></div>
+    <div id="photos">${I.strip(t)}</div>${I.chips(t.tags, allTags)}${t.note ? `<p>${esc(t.note)}</p>` : ''}
     ${profile(t.prof, t.cum.at(-1))}${I.sights(t, far)}<div id="wx">${wx[t.id] || ''}</div>`;
     if (!wx[t.id]) weather(t);
     if (!t.photos) nearPhotos(t);
@@ -500,7 +511,7 @@ document.addEventListener('pointerdown', e => {
 });
 for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, () => { touching = false; clearTimeout(hold); $('#pocket').classList.remove('hold'); });
 document.addEventListener('contextmenu', e => { if (e.target.closest('#pocket,#prof')) e.preventDefault(); });
-document.addEventListener('input', e => { if (e.target.id === 'q') { shown = 40; query = e.target.value; places = null; relist(); } if (e.target.id === 'sort') { sort = e.target.value; relist(); if (sort === 'near' && !db.loc) toast('Tap Near me to sort by distance.'); } if (e.target.id === 'hard') { hard = e.target.value; shown = 40; relist(); } if (e.target.id === 'feat') { feat = e.target.value; shown = 40; relist(); } });
+document.addEventListener('input', e => { if (e.target.id === 'q') { shown = 40; query = e.target.value; places = null; $('#hero').classList.toggle('slim', !!query); relist(); } if (e.target.id === 'sort') { sort = e.target.value; relist(); if (sort === 'near' && !db.loc) toast('Tap Near me to sort by distance.'); } if (e.target.id === 'hard') { hard = e.target.value; shown = 40; relist(); } if (e.target.id === 'feat') { feat = e.target.value; shown = 40; relist(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) close(); if (e.key === 'Enter' && e.target.id === 'q' && query.trim()) { e.target.blur(); findPlaces(); } });
 $('#file').addEventListener('change', e => { const f = e.target.files[0]; if (f) readFile(f).catch(() => toast('Could not read that file.')); });
 document.addEventListener('visibilitychange', () => {

@@ -8,16 +8,21 @@ const src = (p, w) => { const [a, b] = p[0].split('/'), f = encodeURIComponent(f
 const img = (p, w, cls, alt = '') => `<img class="${cls}" src="${esc(src(p, w))}" alt="${esc(alt)}" loading="lazy" decoding="async" crossorigin="anonymous">`;
 const title = p => file(p).replace(/\.\w+$/, '').replace(/_/g, ' ');
 export const thumb = p => img(p, 330, 'thumb');
+// The big photo behind a title, and the blurred copy that tints the page around it.
+export const shot = p => img(p, 960, 'shot').replace('loading="lazy"', 'fetchpriority="high"');
+export const glow = p => img(p, 330, 'glow');
+export const credit = p => `Photo: ${esc(p[1] || 'unknown')}, ${esc(p[2])}`;
+export const lead = (t, sub) => !t.photos?.length || t.nearby ? `<div class="name"><h3>${esc(t.name)}</h3><small>${sub}</small></div>` : `<button class="lead" data-a="photo" data-v="0" aria-label="${esc(t.name)}, open photo">${shot(t.photos[0])}<span><b>${esc(t.name)}</b><small>${sub}</small></span></button>${glow(t.photos[0])}`;
 export function strip(t) {
-  if (!t.photos?.length) return '';
-  return `<div class="pics">${t.photos.map((p, i) => `<button data-a="photo" data-v="${i}" aria-label="Open photo: ${esc(title(p))}">${img(p, 500, '')}</button>`).join('')}</div>${t.nearby ? '<p class="small">Taken near this trail, not always on it.</p>' : ''}`;
+  const from = t.nearby ? 0 : 1; if (!(t.photos?.length > from)) return '';
+  return `<div class="pics">${t.photos.map((p, i) => i < from ? '' : `<button data-a="photo" data-v="${i}" aria-label="Open photo: ${esc(title(p))}">${img(p, 500, '')}</button>`).join('')}</div>${t.nearby ? '<p class="small">Taken near this trail, not always on it.</p>' : ''}`;
 }
 export function full(t, i) {
   const p = t.photos[i], n = t.photos.length;
   return `${img(p, 960, 'pic', title(p))}<p class="small">${esc(title(p))}. Photo: ${esc(p[1] || 'unknown')}, ${esc(p[2])}, <a href="https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file(p))}" target="_blank" rel="noopener">Wikimedia Commons</a>, resized.</p>
   <div class="btns">${n > 1 ? `<button class="btn" data-a="photo" data-v="${(i + n - 1) % n}">Previous</button><button class="btn" data-a="photo" data-v="${(i + 1) % n}">Next</button>` : ''}<button class="btn" data-a="close">Close</button></div>`;
 }
-export const keepPhotos = t => t.photos?.forEach(p => { fetch(src(p, 500), { mode: 'cors' }).catch(() => {}); });
+export const keepPhotos = t => t.photos?.forEach((p, i) => { fetch(src(p, i || t.nearby ? 500 : 960), { mode: 'cors' }).catch(() => {}); });
 const strip2 = s => (new DOMParser().parseFromString(s || '', 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
 export async function findPhotos(t) {
   const [x, y] = t.line[t.line.length >> 1], q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'geosearch', ggscoord: `${y.toFixed(4)}|${x.toFixed(4)}`, ggsradius: Math.round(Math.max(500, Math.min(2000, t.cum.at(-1) / 2))), ggslimit: 40, ggsnamespace: 6, prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiextmetadatafilter: 'Artist|LicenseShortName|Categories' });
