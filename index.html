@@ -14,14 +14,18 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<header id="head"></header>
 <main id="page"></main>
-<nav id="tabs"></nav>
+<nav id="tabs" aria-label="Main"></nav>
 <section id="screen" hidden>
   <div id="map"></div>
+  <div id="edge"></div>
   <header id="top"></header>
   <aside id="tools" class="glass"></aside>
   <footer id="dock"></footer>
 </section>
+<div id="veil" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1" hidden></aside>
 <div id="shade" hidden></div>
 <div id="sheet" role="dialog" aria-modal="true" tabindex="-1" hidden></div>
 <div id="pocket" hidden></div>

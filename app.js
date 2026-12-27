@@ -51,14 +51,67 @@ function sheet(html) { if ($('#sheet').hidden) back = document.activeElement; $(
 function close() { $('#sheet').hidden = $('#shade').hidden = true; back?.isConnected && back.focus(); }
 
 // ---------- pages ----------
-const TABICON = { explore: '<circle cx="12" cy="12" r="9"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/>', map: '<path d="M3 6.500l6-2.500 6 2.500 6-2.500v13.500l-6 2.500-6-2.500-6 2.500zM9 4v13.500M15 6.500V20"/>', hikes: '<path d="M2 19l7-12 4 7 2.500-4L22 19z"/>' };
-const TABS = { explore: 'Explore', map: 'Map', hikes: 'My hikes' };
-function page() {
-  $('#tabs').innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-a="tab" data-v="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${TABICON[k]}</svg>${v}</button>`).join('');
-  $('#page').innerHTML = tab === 'hikes' ? hikesPage() : explorePage(); scrolled();
+const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const TABICON = { explore: '<circle cx="12" cy="12" r="9"/><path class="a" d="M15.500 8.500l-2 5-5 2 2-5z"/>', map: '<path class="a" d="M3 6.500l6-2.500 6 2.500 6-2.500v13.500l-6 2.500-6-2.500-6 2.500zM9 4v13.500M15 6.500V20"/>', hikes: '<path class="a" pathLength="1" d="M2 19l7-12 4 7 2.500-4L22 19z"/>' };
+const TABS = { explore: 'Explore', map: 'Map', hikes: 'My hikes' }, ORDER = Object.keys(TABS), body = document.body.classList;
+$('#tabs').innerHTML = `<div class="grow" inert><div id="menu"></div></div><div class="cells"><i class="blob"></i>${ORDER.map(k => `<button data-a="tab" data-v="${k}" aria-label="${TABS[k]}">${svg(TABICON[k])}<span>${TABS[k]}</span></button>`).join('')}<button data-a="plus" aria-label="Quick actions" aria-expanded="false">${svg('<path class="x" d="M12 5v14M5 12h14"/>')}<span>More</span></button></div>`;
+function setTab(i = ORDER.indexOf(tab), at = i) {
+  $('#tabs').style.setProperty('--i', at);
+  $('#tabs').querySelectorAll('[data-a=tab]').forEach((b, n) => { b.classList.toggle('on', n === i); n === i ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
 }
-const scrolled = () => document.body.classList.toggle('scrolled', scrollY > ($('#hero')?.offsetHeight || 0) - 60);
-addEventListener('scroll', scrolled, { passive: true });
+function page() {
+  setTab();
+  $('#head').innerHTML = `<button class="pill dark sq" data-a="drawer" aria-label="Menu">${svg('<path d="M4 7h16M4 12h16M4 17h10"/>')}</button><b aria-hidden="true">${tab === 'hikes' ? 'My hikes' : 'Free Range'}</b>${tab === 'hikes' ? '<i class="sq"></i>' : '<button class="pill dark" data-a="nearme">Near me</button>'}`;
+  $('#page').innerHTML = tab === 'hikes' ? hikesPage() : explorePage(); onScroll();
+}
+// The big title shrinks into the top bar, and the tab bar shrinks while you scroll down.
+let lastY = 0;
+function onScroll() {
+  const y = Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight)), h = $('#hero h1'); if (!h) return;
+  const p = Math.max(0, Math.min(1, (y - h.offsetTop + $('#head').offsetHeight - 8) / 40));
+  $('#head').style.setProperty('--p', p); h.style.opacity = 1 - p; h.style.transform = p ? `scale(${1 - .3 * p})` : '';
+  if (y < 40) { body.remove('mini'); lastY = y; } else if (Math.abs(y - lastY) > 6) { body.toggle('mini', y > lastY); lastY = y; }
+}
+addEventListener('scroll', onScroll, { passive: true });
+$('#dock').addEventListener('scroll', () => named(), { passive: true });
+// On a trail, its name moves up beside the back button once you scroll past it.
+const named = () => body.toggle('named', mode !== 'trail' || !!fly || $('#dock').scrollTop > (($('#dock .lead') || $('#dock .name'))?.offsetHeight || 0) - 8);
+
+// ---------- the tab bar's menu, and the drawer ----------
+const M = { rec: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', plan: '<circle cx="6" cy="18" r="2.500"/><circle cx="18" cy="6" r="2.500"/><path d="M8.500 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.500"/>', near: '<path d="M20 4L4 11l7 2 2 7z"/>', file: '<path d="M12 15V4M8 8l4-4 4 4M4 15v5h16v-5"/>', star: '<path d="M12 4l2.500 5 5.500.800-4 3.900 1 5.500-5-2.700-5 2.700 1-5.500-4-3.900 5.500-.800z"/>', down: '<path d="M12 4v11M8 11l4 4 4-4M4 20h16"/>' };
+function menuItems(k) {
+  const rec = ['free', '', live ? 'Resume your hike' : 'Record a hike', M.rec], plan = ['newplan', '', 'Build a route', M.plan], file = ['import', '', 'Import a file', M.file], last = [...hikes].sort((a, b) => b.start - a.start)[0], pick = pickHike();
+  return ({ explore: [['nearme', '', 'Sort by near me', M.near], ['list', 'Saved', 'Saved hikes', M.star], ...pick ? [['open', pick.id, "Today's pick: " + pick.name, TABICON.hikes]] : []],
+    map: [['mapme', '', 'Show where I am', M.near], rec, plan], hikes: [...last ? [['past', last.id, 'Last hike: ' + last.name, TABICON.hikes]] : [], ['backup', '', 'Export backup', M.down], file],
+    plus: [rec, plan, ['aroundme', '', 'Find trails around me', M.near], file] })[k];
+}
+function openMenu(k) {
+  $('#menu').innerHTML = menuItems(k).map(([a, v, l, i]) => `<button data-a="${a}" data-v="${esc(v)}">${svg(i)}<span>${esc(l)}</span></button>`).join('');
+  body.add('menu'); body.remove('mini'); $('.grow').inert = false; $('#veil').hidden = false; $('[data-a=plus]').setAttribute('aria-expanded', 'true'); $('#menu button').focus({ preventScroll: true, focusVisible: false });
+}
+function closeMenu(refocus) { if (!body.contains('menu')) return; body.remove('menu'); $('.grow').inert = true; $('#veil').hidden = true; $('[data-a=plus]').setAttribute('aria-expanded', 'false'); if (refocus) $('[data-a=plus]').focus(); }
+const calm = matchMedia('(prefers-reduced-motion:reduce)'), EASE = 'cubic-bezier(.2,.8,.2,1)';
+// Move something to x, then tidy up. Used to finish every swipe.
+function slide(el, x, done) { el.style.transition = calm.matches ? 'none' : `transform .26s ${EASE}`; el.style.transform = `translateX(${x})`; setTimeout(() => { el.style.transition = el.style.transform = ''; done?.(); }, calm.matches ? 0 : 260); }
+const drawerW = () => Math.min(304, innerWidth * .82), pushed = () => ['#page', '#head', '#tabs', '#screen'].map($);
+function fillDrawer() {
+  const n = { Saved: db.favs.length, Offline: Object.keys(db.offline).length, Mine: custom.length }, ic = { Saved: M.star, Offline: M.down, Mine: M.plan }, lb = { Saved: 'Saved hikes', Offline: 'Offline maps', Mine: 'My trails' };
+  $('#drawer').innerHTML = `<div class="brand"><img src="icon-180.png" alt="" width="48" height="48"><h3>Free Range</h3></div>${Object.keys(n).map(k => `<button class="item" data-a="list" data-v="${k}">${svg(ic[k])}<b>${lb[k]}</b><small>${n[k]}</small></button>`).join('')}<button class="item" data-a="import">${svg(M.file)}<b>Import a file</b></button>
+  <h2>Units</h2>${unitChips()}`;
+}
+// The drawer pushes the whole app aside. x is how far it is open, in pixels.
+function drawerAt(x, smooth) {
+  const t = smooth && !calm.matches ? `transform .3s ${EASE}` : 'none', W = drawerW(), d = $('#drawer');
+  d.style.width = W + 'px'; for (const el of pushed()) { el.style.transition = t; el.style.transform = x ? `translateX(${x}px)` : ''; } d.style.transition = t; d.style.transform = `translateX(${x - W}px)`;
+  $('#veil').style.transition = smooth ? 'opacity .3s' : 'none'; $('#veil').style.opacity = x / W;
+}
+function startDrawer() { if ($('#drawer').hidden) { fillDrawer(); $('#drawer').hidden = $('#veil').hidden = false; body.add('drawn'); drawerAt(0); $('#drawer').offsetWidth; } }
+let drawerT;
+function openDrawer() { clearTimeout(drawerT); startDrawer(); drawerAt(drawerW(), true); pushed().forEach(e => e.inert = true); $('#drawer').focus({ preventScroll: true }); }
+function closeDrawer(now) {
+  if ($('#drawer').hidden) return; const end = () => { pushed().forEach(e => e.style.transition = e.style.transform = ''); $('#drawer').hidden = $('#veil').hidden = true; $('#veil').style.opacity = ''; body.remove('drawn'); };
+  $('#page').inert = $('#head').inert = !!mode; $('#screen').inert = false; $('#tabs').inert = !!mode && mode !== 'browse'; drawerAt(0, true); clearTimeout(drawerT); now === true ? end() : drawerT = setTimeout(end, 300);
+}
 // A popular hike for the top of the page: near you if there are any, and a new one each day.
 function pickHike() {
   const ts = builtin.filter(t => t.photos?.length).map(ready), near = ts.filter(t => G.dist(db.loc || HOME, t.at) < 120e3), l = near.length ? near : ts, d = new Date();
@@ -68,11 +121,11 @@ const liveCard = () => live ? `<button class="card row now" data-a="resume"><spa
 function explorePage() {
   const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
   const t = pickHike(), p = t?.photos[0];
-  return `<header id="hero" class="${query ? 'slim' : ''}">${p ? I.shot(p) : ''}<div><div class="bar"><h1>Free Range</h1><button class="pill dark" data-a="nearme">Near me</button></div>
+  return `<header id="hero" class="${query ? 'slim' : ''}">${p ? I.shot(p) : ''}<div><h1>Free Range</h1>
   <input id="q" class="dark" type="search" enterkeyhint="search" placeholder="Hike, park or town" aria-label="Search hikes" value="${esc(query)}">
   ${t ? `<button class="pick" data-a="open" data-v="${esc(t.id)}"><small>Today's pick, ${esc(t.area)}</small><b>${esc(t.name)}</b><span>${far(t.stats.len)}, ${high(t.stats.up)} climb, ${t.stats.hard.toLowerCase()}</span></button><small class="credit">${I.credit(p)}</small>` : ''}</div></header>
   ${p ? I.glow(p) : '<div class="spill"></div>'}<div class="wrap">${liveCard()}
-  <div class="chips scroll">${['All', 'Popular', 'Saved', 'Bay Area', 'California', 'US', 'World', 'Mine'].map(g => `<button class="chip ${g === group ? 'on' : ''}" data-a="group" data-v="${g}">${g}</button>`).join('')}</div>
+  <div class="chips scroll">${['All', 'Popular', 'Saved', 'Offline', 'Bay Area', 'California', 'US', 'World', 'Mine'].map(g => `<button class="chip ${g === group ? 'on' : ''}" data-a="group" data-v="${g}">${g}</button>`).join('')}</div>
   <div class="picks"><label><select id="sort" aria-label="Sort by">${opt('near', 'Closest', sort) + opt('short', 'Shortest', sort) + opt('long', 'Longest', sort) + opt('flat', 'Least climb', sort)}</select></label>
   <label><select id="hard" aria-label="Difficulty">${opt('', 'Difficulty', hard) + ['Easy', 'Moderate', 'Hard', 'Very hard', 'Multi-day'].map(x => opt(x, x, hard)).join('')}</select></label><label><select id="feat" aria-label="Feature">${opt('', 'Feature', feat) + G.TAGS.map(x => opt(x, x, feat)).join('')}</select></label></div>
   <div id="list">${list()}</div>
@@ -91,9 +144,9 @@ function row(t) {
 }
 function list() {
   const q = query.trim().toLowerCase();
-  const ts = allTrails().filter(t => (t.name + ' ' + (t.area || '')).toLowerCase().includes(q) && (q || group === 'All' || (group === 'Saved' ? db.favs.includes(t.id) : group === 'Mine' ? custom.includes(t) : group === 'Popular' ? builtin.includes(t) : t.group === group)) && (!hard || t.stats.hard === hard) && (!feat || t.tags?.includes(feat)));
+  const ts = allTrails().filter(t => (t.name + ' ' + (t.area || '')).toLowerCase().includes(q) && (q || group === 'All' || (group === 'Saved' ? db.favs.includes(t.id) : group === 'Offline' ? !!db.offline[t.id] : group === 'Mine' ? custom.includes(t) : group === 'Popular' ? builtin.includes(t) : t.group === group)) && (!hard || t.stats.hard === hard) && (!feat || t.tags?.includes(feat)));
   if (sort === 'near') { if (db.loc) { const d = new Map(ts.map(t => [t, G.dist(db.loc, t.at)])); ts.sort((a, b) => d.get(a) - d.get(b)); } } else ts.sort((a, b) => ({ short: a.stats.len - b.stats.len, long: b.stats.len - a.stats.len, flat: a.stats.up - b.stats.up })[sort]);
-  const none = group === 'Saved' ? 'Tap the star on a hike to keep it here.' : group === 'Mine' ? 'Trails you find or import appear here.' : feat ? 'No trail here is tagged with that. Many trails have no tags yet.' : 'No built-in trail matches.';
+  const none = group === 'Saved' ? 'Tap the star on a hike to keep it here.' : group === 'Offline' ? 'Hikes with maps saved for offline use appear here.' : group === 'Mine' ? 'Trails you find or import appear here.' : feat ? 'No trail here is tagged with that. Many trails have no tags yet.' : 'No built-in trail matches.';
   return `${!q && group === 'All' && db.loc ? '<button class="btn full" data-a="aroundme">Find more trails around you</button>' : ''}${q ? `<button class="btn full go" data-a="places" ${busy ? 'disabled' : ''}>${busy || `Find every trail near “${esc(query.trim())}”`}</button>` : ''}
   ${places ? `<div class="card gap">${places.map((p, i) => `<button class="row" data-a="around" data-v="${i}"><span class="g">${esc(p.display_name)}</span></button>`).join('') || '<div class="row dim">No place found with that name.</div>'}</div>` : ''}
   <p class="small" role="status">${ts.length.toLocaleString()} ${ts.length === 1 ? 'trail' : 'trails'}</p>
@@ -101,12 +154,12 @@ function list() {
   ${group === 'Mine' ? '<button class="btn full gap" data-a="import">Import a GPX file</button>' : ''}`;
 }
 const relist = () => { if ($('#list')) $('#list').innerHTML = list(); };
+const unitChips = () => `<div class="chips"><button class="chip ${db.metric ? '' : 'on'}" data-a="units" data-v="">Miles and feet</button><button class="chip ${db.metric ? 'on' : ''}" data-a="units" data-v="1">Kilometers and meters</button></div>`;
 function hikesPage() {
   const sum = k => hikes.reduce((a, h) => a + h[k], 0);
-  return `<header id="hero" class="plain"><div><div class="bar"><h1>My hikes</h1></div>
+  return `<header id="hero" class="plain"><div><h1>My hikes</h1>
   ${hikes.length ? `<div class="sum"><b>${far(sum('len'))}</b><small>walked</small><div class="stats dark">${stat(hikes.length, hikes.length === 1 ? 'hike' : 'hikes')}${stat(high(sum('up')), 'climbed')}${stat(mins(sum('moving') / 60), 'moving')}</div></div>` : ''}</div></header><div class="spill"></div><div class="wrap">${liveCard()}
   <div class="card">${[...hikes].sort((a, b) => b.start - a.start).map(h => `<button class="row" data-a="past" data-v="${esc(h.id)}"><span class="g"><b>${esc(h.name)}</b><small>${new Date(h.start).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</small><small class="facts">${far(h.len)}, ${high(h.up)} climb, ${mins(h.moving / 60)}</small></span></button>`).join('') || '<div class="row dim">Finished hikes appear here with their map, distance and climb.</div>'}</div>
-  <h2>Units</h2><div class="chips"><button class="chip ${db.metric ? '' : 'on'}" data-a="units" data-v="">Miles and feet</button><button class="chip ${db.metric ? 'on' : ''}" data-a="units" data-v="1">Kilometers and meters</button></div>
   <h2>Backup</h2><div class="btns"><button class="btn" data-a="backup">Export backup</button><button class="btn" data-a="import">Import file</button></div>
   <p class="small">Hikes are stored only on this phone, so export a backup now and then. Import takes a backup or a GPX file.</p></div>`;
 }
@@ -148,16 +201,16 @@ async function around(at, name) {
 
 // ---------- map screen ----------
 // mode: 'browse' (all trailheads), 'trail' (one trail), 'hike' (recording) or 'past' (a finished hike)
-let map, mapOK = false, mode = '', cur = null, past = null, me = null, follow = false, watch = null, gpsErr = '', wakeL = null, ticker = null, wx = {};
+let seen = null, map, mapOK = false, mode = '', cur = null, past = null, me = null, follow = false, watch = null, gpsErr = '', wakeL = null, ticker = null, wx = {};
 const dot = {}, fc = f => ({ type: 'FeatureCollection', features: f }), ls = (c, p = {}) => ({ type: 'Feature', properties: p, geometry: { type: 'LineString', coordinates: c.map(q => [q[0], q[1]]) } });
 function show(m) {
-  mode = m; $('#screen').hidden = false; $('#page').inert = $('#tabs').inert = true; document.body.classList.toggle('hiking', m === 'hike');
+  mode = m; $('#screen').hidden = false; $('#page').inert = $('#head').inert = true; setTab();
   if (!map) makeMap(); else map.resize();
   startGPS(); chrome(); paint(); frame();
 }
 function hide() {
   fly = null; if (three) flat(); plan = null;
-  $('#screen').hidden = true; $('#page').inert = $('#tabs').inert = false; dot.scrub?.remove();
+  $('#screen').hidden = true; $('#page').inert = $('#head').inert = $('#tabs').inert = false; body.remove('hiking', 'browsing', 'named'); dot.scrub?.remove();
   if (!live && watch != null) { navigator.geolocation.clearWatch(watch); watch = null; }
   mode = ''; if (tab === 'map') tab = 'explore'; page();
 }
@@ -234,7 +287,7 @@ const pad = () => ({ top: $('#top').offsetTop + 66, bottom: (mode === 'trail' ? 
 function frame() {
   if (!map) return; map.stop();
   if (mode === 'plan') return;
-  if (mode === 'browse') { map.jumpTo({ center: db.loc || HOME, zoom: 9, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); return; }
+  if (mode === 'browse') { map.jumpTo({ ...seen || { center: db.loc || HOME, zoom: 9 }, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); return; }
   if (mode === 'hike' && follow && me) return centre();
   const line = mode === 'past' ? past.pts : cur?.line; if (!line?.length) return centre();
   const b = new maplibregl.LngLatBounds(); line.forEach(p => b.extend([p[0], p[1]])); map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); map.fitBounds(b, { padding: pad(), animate: false, maxZoom: 16 });
@@ -242,10 +295,11 @@ function frame() {
 function centre() { const c = me?.p || db.loc; if (c) map.easeTo({ center: c, zoom: Math.max(map.getZoom(), 14.5), padding: { top: 60, bottom: mode === 'browse' ? 0 : $('#dock').offsetHeight, left: 0, right: 0 } }); }
 
 function chrome() {
+  body.toggle('hiking', mode === 'hike'); body.toggle('browsing', mode === 'browse'); $('#tabs').inert = mode !== 'browse'; $('#edge').hidden = !canBack();
   const title = mode === 'plan' ? 'Build a route' : mode === 'browse' ? 'Trailheads' : mode === 'past' ? past.name : cur ? cur.name : live?.name || 'Hike';
-  $('#top').innerHTML = `<button class="pane glass sq" data-a="back" aria-label="Back">‹</button>${mode === 'trail' ? '' : `<div class="pane glass ttl"><b>${esc(title)}</b></div>`}${mode === 'trail' ? `<button class="pane glass sq star ${db.favs.includes(cur.id) ? 'on' : ''}" data-a="fav" aria-label="Save this hike" aria-pressed="${db.favs.includes(cur.id)}">${db.favs.includes(cur.id) ? '★' : '☆'}</button>` : ''}`;
+  $('#top').innerHTML = `${mode === 'browse' ? `<button class="pane glass sq" data-a="drawer" aria-label="Menu">${svg('<path d="M4 7h16M4 12h16M4 17h10"/>')}</button>` : '<button class="pane glass sq" data-a="back" aria-label="Back">‹</button>'}<div class="pane glass ttl"><b>${esc(title)}</b></div>${mode === 'trail' ? `<button class="pane glass sq star ${db.favs.includes(cur.id) ? 'on' : ''}" data-a="fav" aria-label="Save this hike" aria-pressed="${db.favs.includes(cur.id)}">${db.favs.includes(cur.id) ? '★' : '☆'}</button>` : ''}`;
   $('#tools').innerHTML = `<button data-a="layers">Layers</button><button class="${follow ? 'on' : ''}" data-a="me">Find me</button><button class="${three ? 'on' : ''}" data-a="three" aria-pressed="${three}">3D</button>${mode === 'hike' ? '<button data-a="whole">Whole trail</button><button data-a="pocket">Pocket</button><button data-a="share">Share spot</button>' : ''}`;
-  dock();
+  dock(); named();
 }
 // Elevation profile. Drag across it to see any point on the map.
 function profile(prof, len, at = null) {
@@ -330,7 +384,7 @@ async function nearPhotos(t) {
 }
 async function openTrail(id) {
   const t = trailBy(id); if (!t) return;
-  close(); allTags = false;
+  close(); allTags = false; if (mode === 'browse') seen = { center: map.getCenter(), zoom: map.getZoom() };
   if (!t.prof && !t.enc) { toast('Measuring the climb…', 20000); try { await withHeights(t); toast('Ready', 600); } catch { return toast('Could not load the terrain. Check your signal and try again.'); } }
   cur = { ...ready(t) }; past = null; follow = false; show('trail'); if (mapOK) T.setBase(map, db.base, usHere());
 }
@@ -459,13 +513,22 @@ const ACT = {
     custom.unshift(t); try { await put('trails', custom.map(bare)); } catch { custom.shift(); return toast('This phone is out of storage.'); } plan = null; close(); toast('Route saved in Mine'); openTrail(t.id);
   },
   close, back() { if (mode === 'plan') { plan = null; dot.start.remove(); return show('browse'); } if (fly) return stopFly(); mode === 'trail' && tab === 'map' ? (cur = null, show('browse')) : hide(); },
-  tab(v) { if (v === 'map') { tab = 'map'; cur = past = null; show('browse'); if (mapOK) T.setBase(map, db.base, usHere()); } else { tab = v; page(); scrollTo(0, 0); } },
+  // Tabs slide in from the side they sit on. Tapping the open one goes back to the top.
+  tab(v) {
+    if (v === tab && (mode === 'browse' || !mode)) return mode || scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' });
+    const dir = ORDER.indexOf(v) > ORDER.indexOf(tab) ? 1 : -1; if (mode === 'browse') seen = { center: map.getCenter(), zoom: map.getZoom() };
+    tab = v; if (v === 'map') { cur = past = null; show('browse'); if (mapOK) T.setBase(map, db.base, usHere()); } else { mode ? hide() : page(); scrollTo(0, 0); lastY = 0; body.remove('mini'); }
+    if (!calm.matches) $(v === 'map' ? '#screen' : '#page').animate([{ transform: `translateX(${dir * (v === 'map' ? 100 : 30)}%)`, opacity: v === 'map' ? 1 : 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: EASE });
+  },
+  plus() { body.contains('menu') ? closeMenu(true) : openMenu('plus'); }, drawer: openDrawer,
+  list(v) { tab = 'explore'; if (mode) hide(); ACT.group(v); scrollTo(0, 0); },
+  mapme() { if (mode !== 'browse') ACT.tab('map'); ACT.me(); }, newplan() { if (mode !== 'browse') ACT.tab('map'); ACT.plan(); },
   moretrails() { shown += 60; relist(); }, moretags() { allTags = true; const y = $('#dock').scrollTop; dock(); $('#dock').scrollTop = y; },
   photo(i) { sheet(I.full(cur, +i)); },
   sight(i) { const s = cur.sights[i]; map.easeTo({ center: [s[3], s[4]], zoom: Math.max(map.getZoom(), 14), padding: pad() }); dot.scrub.setLngLat([s[3], s[4]]).addTo(map); },
   group(v) { group = v; shown = 40; query = ''; places = null; page(); }, open: openTrail, past: openPast, resume,
   nearme() { toast('Finding you…', 8000); navigator.geolocation?.getCurrentPosition(p => { onFix(p); db.loc = me.p; save(); sort = 'near'; group = 'All'; query = ''; page(); toast('Sorted by distance from you', 2000); }, e => toast(e.code === 1 ? 'Location is off. Allow it for this site in Settings.' : 'No GPS signal yet. Try again outside.', 5000), { enableHighAccuracy: true, timeout: 15000 }); },
-  aroundme() { around(db.loc, 'you'); }, places: findPlaces, around(i) { const p = places[i]; around([+p.lon, +p.lat], p.display_name.split(',')[0]); },
+  aroundme() { db.loc ? around(db.loc, 'you') : ACT.nearme(); }, places: findPlaces, around(i) { const p = places[i]; around([+p.lon, +p.lat], p.display_name.split(',')[0]); },
   here() { if (map.getZoom() < 9) return toast('Zoom in closer first.'); around(map.getCenter().toArray(), 'here'); },
   free() { begin(null); }, begin() { live && live.trail?.id !== cur.id ? sheet(`<h3>You already have a hike open</h3><p>Finish ${esc(live.name)} before starting another.</p><div class="btns"><button class="btn go" data-a="toLive">Go to it</button></div>`) : begin(cur); }, toLive() { close(); resume(); },
   fav() { const i = db.favs.indexOf(cur.id); if (i >= 0) db.favs.splice(i, 1); else { db.favs.push(cur.id); keep(); } save(); chrome(); },
@@ -496,14 +559,57 @@ const ACT = {
   async astrail() { const line = G.simplify(past.pts.map(p => [p[0], p[1], p[2] ?? p[4] ?? 0]), 5), t = { id: 'p' + past.id, name: past.name, area: 'Your hike', kind: G.dist(line[0], line.at(-1)) < 150 ? 'loop' : 'one', line, prof: past.prof }; if (!custom.some(c => c.id === t.id)) { custom.unshift(t); await put('trails', custom.map(bare)); } openTrail(t.id); },
   pocket() { $('#pocket').hidden = false; pocketText(); },
   async share() { const p = me?.p || db.loc; if (!p) return toast('No location yet.'); const url = `https://maps.apple.com/?ll=${p[1].toFixed(5)},${p[0].toFixed(5)}&q=${encodeURIComponent('My location')}`; try { await navigator.share({ text: `I'm hiking here (${clock(Date.now())}): ${p[1].toFixed(5)}, ${p[0].toFixed(5)}`, url }); } catch (e) { if (e.name !== 'AbortError') { await navigator.clipboard?.writeText(url).catch(() => {}); toast('Location link copied'); } } },
-  units(v) { db.metric = !!v; save(); wx = {}; if (map) { map.remove(); map = null; mapOK = false; maplibregl.removeProtocol('t'); } page(); },
+  units(v) { db.metric = !!v; save(); wx = {}; if (map) { map.remove(); map = null; mapOK = false; maplibregl.removeProtocol('t'); } page(); if (mode) { show(mode); $('#page').inert = true; } if (!$('#drawer').hidden) { fillDrawer(); pushed().forEach(e => e.inert = true); } },
   async backup() { const b = { app: 'free-range', v: 1, favs: db.favs, trails: custom.map(bare), hikes: [] }; for (const h of hikes) b.hikes.push({ ...h, track: await get('hike:' + h.id) }); send(`free-range-backup-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(b), 'application/json'); },
   import() { $('#file').value = ''; $('#file').click(); },
 };
 function keep() { const t = found.find(t => t.id === cur?.id); if (t && !custom.includes(t)) { t.area = t.src; custom.unshift(t); put('trails', custom.map(bare)).catch(() => {}); } }
 let touching = false, hold;
 const sound = () => { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state !== 'running') audio.resume(); } catch { /* no sound */ } };
-document.addEventListener('click', e => { if (live) sound(); const b = e.target.closest('[data-a]'); if (b && !b.disabled) ACT[b.dataset.a](b.dataset.v); else if (e.target.id === 'shade' && !$('#prog')) close(); });
+// ---------- swipes and holds ----------
+// Swipe sideways to change tab, swipe right to go back, hold a tab for its shortcuts.
+const canBack = () => (mode === 'trail' && !fly) || mode === 'past' || mode === 'browse';
+let g = null, eat = false;
+document.addEventListener('pointerdown', e => {
+  eat = false; if (g && !e.isPrimary) { const old = g; g = null; clearTimeout(old.hold); return settle(old); } if (!e.isPrimary || e.button) return;
+  const t = e.target, on = s => t.closest(s), bar = on('.cells'); let kind = '';
+  if (bar) kind = 'bar';
+  else if (e.pointerType === 'mouse' || !$('#pocket').hidden || body.contains('menu') || on('.scroll,.pics,#prof,input')) return;
+  else if (!$('#drawer').hidden) kind = 'drawer'; else if (!$('#sheet').hidden) kind = on('#sheet') && !$('#prog') ? 'sheet' : '';
+  else if (mode) kind = canBack() && (on('#edge') || (mode !== 'browse' && on('#dock'))) ? 'back' : ''; else if (on('#page,#head')) kind = 'tabs';
+  if (!kind) return; g = { kind, x: e.clientX, y: e.clientY, id: e.pointerId, t: e.timeStamp, dx: 0, on: false };
+  if (bar && on('[data-a=tab]') && !body.contains('menu')) { const me = g, k = on('[data-a=tab]').dataset.v; g.hold = setTimeout(() => { if (g === me && !g.on) { g = null; eat = true; openMenu(k); } }, 450); }
+});
+const backEl = () => g.kind === 'sheet' ? $('#sheet') : mode === 'trail' && tab === 'map' ? $('#dock') : $('#screen');
+document.addEventListener('pointermove', e => {
+  if (!g || e.pointerId !== g.id) return; const dx = e.clientX - g.x, dy = e.clientY - g.y, w = innerWidth, i = ORDER.indexOf(tab);
+  if (!g.on) {
+    if (Math.hypot(dx, dy) < 10) return; clearTimeout(g.hold);
+    if (Math.abs(dy) > Math.abs(dx) || (g.kind === 'bar' && body.contains('menu')) || (/back|sheet/.test(g.kind) && dx < 0)) { g = null; return; }
+    g.on = eat = true; if (g.kind === 'bar') body.add('drag'); if (g.kind === 'tabs' && !i && dx > 0) { g.kind = 'open'; clearTimeout(drawerT); startDrawer(); }
+  }
+  g.v = (e.clientX - (g.px ?? g.x)) / Math.max(1, e.timeStamp - (g.pt ?? g.t)); g.px = e.clientX; g.pt = e.timeStamp; g.dx = dx;
+  if (g.kind === 'bar') { const r = $('.cells').getBoundingClientRect(), at = Math.max(0, Math.min(2, (e.clientX - r.left) / (r.width / 4) - .5)); g.to = rd(at); setTab(g.to, at); }
+  else if (g.kind === 'open') drawerAt(Math.max(0, Math.min(drawerW(), dx))); else if (g.kind === 'drawer') drawerAt(Math.max(0, Math.min(drawerW(), drawerW() + dx)));
+  else if (g.kind === 'tabs') { const x = dx > 0 || i < 2 ? dx * .5 : dx * .15; $('#page').style.transition = 'none'; $('#page').style.transform = `translateX(${x}px)`; setTab(i, Math.max(0, Math.min(2, i - dx / w))); }
+  else { const el = g.el ||= backEl(); el.style.transition = 'none'; el.style.transform = `translateX(${Math.max(0, dx)}px)`; }
+});
+// Put things back where they were after a swipe that did not go far enough.
+function settle(s) {
+  body.remove('drag'); if (!s.on) return; setTab();
+  if (s.kind === 'open') closeDrawer(); else if (s.kind === 'drawer') openDrawer(); else if (s.kind === 'tabs') slide($('#page'), '0px'); else if (s.el) slide(s.el, '0px');
+}
+document.addEventListener('pointercancel', e => { if (g?.id === e.pointerId) { const s = g; g = null; clearTimeout(s.hold); settle(s); } });
+document.addEventListener('pointerup', e => {
+  if (!g || e.pointerId !== g.id) return; const s = g; g = null; clearTimeout(s.hold); if (!s.on) return;
+  const v = e.timeStamp - (s.pt ?? 0) > 80 ? 0 : s.v || 0, right = s.dx > 90 || (v > .4 && s.dx > 24), leftward = s.dx < -90 || (v < -.4 && s.dx < -24), i = ORDER.indexOf(tab);
+  if (s.kind === 'bar') { body.remove('drag'); return ORDER[s.to] === tab ? setTab() : ACT.tab(ORDER[s.to]); }
+  if (s.kind === 'open') return right ? openDrawer() : closeDrawer(); if (s.kind === 'drawer') return leftward ? closeDrawer() : openDrawer();
+  if (s.kind === 'tabs') { const to = ORDER[i + (right ? -1 : leftward ? 1 : 0)]; if (!to || to === tab) return settle(s); $('#page').style.transition = $('#page').style.transform = ''; return ACT.tab(to); }
+  if (!right) return settle(s); slide(s.el, '100%', s.kind === 'sheet' ? close : () => { if (canBack()) ACT.back(); });
+});
+document.addEventListener('contextmenu', e => { const b = e.target.closest('#tabs [data-a=tab]'); if (e.target.closest('#tabs')) e.preventDefault(); if (b && !body.contains('menu')) { clearTimeout(g?.hold); g = null; eat = true; openMenu(b.dataset.v); } });
+document.addEventListener('click', e => { if (eat && e.detail) { eat = false; return; } if (live) sound(); if (e.target.id === 'veil') { closeMenu(); return closeDrawer(); } const b = e.target.closest('[data-a]'); if (b && !b.disabled && b.dataset.a !== 'plus') { closeMenu(); if (b.closest('#drawer') && b.dataset.a !== 'units') closeDrawer(b.dataset.a === 'list'); } if (b && !b.disabled) ACT[b.dataset.a](b.dataset.v); else if (e.target.id === 'shade' && !$('#prog')) close(); });
 document.addEventListener('pointerdown', e => {
   if (e.target.closest('#dock')) touching = true;
   if (e.target.closest('#prof')) { scrub(e); const mv = scrub, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); }
@@ -512,7 +618,7 @@ document.addEventListener('pointerdown', e => {
 for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, () => { touching = false; clearTimeout(hold); $('#pocket').classList.remove('hold'); });
 document.addEventListener('contextmenu', e => { if (e.target.closest('#pocket,#prof')) e.preventDefault(); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { shown = 40; query = e.target.value; places = null; $('#hero').classList.toggle('slim', !!query); relist(); } if (e.target.id === 'sort') { sort = e.target.value; relist(); if (sort === 'near' && !db.loc) toast('Tap Near me to sort by distance.'); } if (e.target.id === 'hard') { hard = e.target.value; shown = 40; relist(); } if (e.target.id === 'feat') { feat = e.target.value; shown = 40; relist(); } });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) close(); if (e.key === 'Enter' && e.target.id === 'q' && query.trim()) { e.target.blur(); findPlaces(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#sheet').hidden) close(); else { closeMenu(true); if (!$('#drawer').hidden) { closeDrawer(); $('[data-a=drawer]')?.focus(); } } } if (e.key === 'Enter' && e.target.id === 'q' && query.trim()) { e.target.blur(); findPlaces(); } });
 $('#file').addEventListener('change', e => { const f = e.target.files[0]; if (f) readFile(f).catch(() => toast('Could not read that file.')); });
 document.addEventListener('visibilitychange', () => {
   if (!live) return;
